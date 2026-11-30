@@ -41,41 +41,54 @@ export default async function problemRoutes(app: FastifyInstance) {
     return reply.status(200).send({ problem });
   });
 
-  app.post('/companion', async (req, reply) => {
-    const query = req.query as { roomId?: string };
-    const body = (req.body || {}) as CompanionPayload;
-    const problem = mapCompanionPayloadToProblem(body);
-    const roomId = query.roomId || body.roomId;
+  app.post(
+    '/companion',
+    {
+      preHandler: [
+        rateLimit({
+          max: 30,
+          windowSec: 60,
+          keyPrefix: 'companion-ingest',
+          keyGenerator: (req) => req.ip,
+        }),
+      ],
+    },
+    async (req, reply) => {
+      const query = req.query as { roomId?: string };
+      const body = (req.body || {}) as CompanionPayload;
+      const problem = mapCompanionPayloadToProblem(body);
+      const roomId = query.roomId || body.roomId;
 
-    // Automatic LeetCode snippet enrichment fallback if missing
-    if (
-      problem.platform === 'LEETCODE' &&
-      (!problem.codeSnippets || problem.codeSnippets.length === 0) &&
-      (problem.url || body.url || body.name)
-    ) {
-      try {
-        const urlOrId = problem.url || body.url || body.name;
-        const enriched = await importProblem({
-          urlOrId,
-          platform: 'LEETCODE',
-        });
-        if (enriched?.codeSnippets && enriched.codeSnippets.length > 0) {
-          problem.codeSnippets = enriched.codeSnippets;
+      // Automatic LeetCode snippet enrichment fallback if missing
+      if (
+        problem.platform === 'LEETCODE' &&
+        (!problem.codeSnippets || problem.codeSnippets.length === 0) &&
+        (problem.url || body.url || body.name)
+      ) {
+        try {
+          const urlOrId = problem.url || body.url || body.name;
+          const enriched = await importProblem({
+            urlOrId,
+            platform: 'LEETCODE',
+          });
+          if (enriched?.codeSnippets && enriched.codeSnippets.length > 0) {
+            problem.codeSnippets = enriched.codeSnippets;
+          }
+        } catch (err: any) {
+          req.log.warn({ err: err?.message }, 'Failed to enrich LeetCode companion problem snippets');
         }
-      } catch (err: any) {
-        req.log.warn({ err: err?.message }, 'Failed to enrich LeetCode companion problem snippets');
       }
-    }
 
-    setLatestCompanionProblem(problem, roomId);
-    const importToken = createImportToken(problem);
-    return reply.status(200).send({
-      success: true,
-      problem,
-      roomId: roomId || 'global',
-      importToken,
-    });
-  });
+      setLatestCompanionProblem(problem, roomId);
+      const importToken = createImportToken(problem);
+      return reply.status(200).send({
+        success: true,
+        problem,
+        roomId: roomId || 'global',
+        importToken,
+      });
+    }
+  );
 
   // Extension metadata & dynamic pre-configured ZIP archive download
   app.get('/extension/info', async (req, reply) => {

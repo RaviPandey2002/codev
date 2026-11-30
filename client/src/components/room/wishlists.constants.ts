@@ -1,4 +1,4 @@
-import type { ArenaPlatform, CodeSnippet } from '@codev/shared';
+import type { ArenaPlatform, CodeSnippet, ProblemData } from '@codev/shared';
 
 export interface CuratedWishlistProblem {
   title: string;
@@ -279,3 +279,43 @@ export const CURATED_WISHLISTS: CuratedWishlist[] = [
     ],
   },
 ];
+
+/**
+ * Converts a built-in curated starter collection into full ProblemData payloads
+ * suitable for either session queues or database persistence.
+ */
+export function curatedWishlistToProblems(
+  curated: CuratedWishlist,
+  descriptionPrefix = 'Imported from curated wishlist'
+): ProblemData[] {
+  return curated.problems.map((p) => ({
+    title: p.title,
+    platform: p.platform,
+    url: p.urlOrId,
+    difficulty: p.difficulty,
+    sampleCases: p.sampleCases,
+    codeSnippets: p.codeSnippets,
+    description: `${descriptionPrefix}: ${curated.title}`,
+  }));
+}
+
+/**
+ * Infers the primary CP Arena platform for a room initialized from a set of problems.
+ */
+export function inferArenaPlatformFromProblems(problems: ProblemData[]): ArenaPlatform {
+  if (problems.length === 0) return 'CODEFORCES';
+  const lcCount = problems.filter((p) => p.platform === 'LEETCODE').length;
+  return lcCount >= problems.length / 2 && lcCount > 0 ? 'LEETCODE' : 'CODEFORCES';
+}
+
+/**
+ * Shared badge styling helper for Easy / Medium / Hard / rating difficulty chips.
+ */
+export function getDifficultyBadgeClass(difficulty?: string): string {
+  if (!difficulty) return 'bg-muted/70 text-muted-foreground';
+  const norm = difficulty.toLowerCase();
+  if (norm === 'easy') return 'bg-emerald-500/15 text-emerald-500 dark:text-emerald-400';
+  if (norm === 'medium') return 'bg-amber-500/15 text-amber-500 dark:text-amber-400';
+  if (norm === 'hard') return 'bg-rose-500/15 text-rose-500 dark:text-rose-400';
+  return 'bg-muted/70 text-muted-foreground';
+}

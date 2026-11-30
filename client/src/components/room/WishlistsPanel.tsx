@@ -37,6 +37,8 @@ import {
 } from '@/api/wishlists';
 import {
   CURATED_WISHLISTS,
+  curatedWishlistToProblems,
+  getDifficultyBadgeClass,
   type CuratedWishlist,
 } from '@/components/room/wishlists.constants';
 import { getApiErrorMessage } from '@/lib/api';
@@ -53,15 +55,6 @@ interface WishlistsPanelProps {
   queue: QueueProblemItem[];
   onAddProblemToSession?: (problem: ProblemData, autoSelect?: boolean) => void;
   onSwitchToSessionTab: () => void;
-}
-
-function getDifficultyBadgeClass(difficulty?: string): string {
-  if (!difficulty) return 'bg-muted/70 text-muted-foreground';
-  const norm = difficulty.toLowerCase();
-  if (norm === 'easy') return 'bg-emerald-500/15 text-emerald-500 dark:text-emerald-400';
-  if (norm === 'medium') return 'bg-amber-500/15 text-amber-500 dark:text-amber-400';
-  if (norm === 'hard') return 'bg-rose-500/15 text-rose-500 dark:text-rose-400';
-  return 'bg-muted/70 text-muted-foreground';
 }
 
 export function WishlistsPanel({
@@ -230,15 +223,7 @@ export function WishlistsPanel({
   };
 
   const handlePullCuratedWishlist = (curated: CuratedWishlist) => {
-    const problems: ProblemData[] = curated.problems.map((p) => ({
-      title: p.title,
-      platform: p.platform,
-      url: p.urlOrId,
-      difficulty: p.difficulty,
-      sampleCases: p.sampleCases,
-      codeSnippets: p.codeSnippets,
-      description: `Imported from curated wishlist: ${curated.title}`,
-    }));
+    const problems = curatedWishlistToProblems(curated, 'Imported from curated wishlist');
     pushProblemsToSession(problems, `curated:${curated.id}`);
   };
 
@@ -254,18 +239,9 @@ export function WishlistsPanel({
         roomId,
       });
 
+      const problems = curatedWishlistToProblems(curated, 'Cloned from curated wishlist');
       await addWishlistItemsBulkApi(created.id, {
-        items: curated.problems.map((p) => ({
-          problem: {
-            title: p.title,
-            platform: p.platform,
-            url: p.urlOrId,
-            difficulty: p.difficulty,
-            sampleCases: p.sampleCases,
-            codeSnippets: p.codeSnippets,
-            description: `Cloned from curated wishlist: ${curated.title}`,
-          },
-        })),
+        items: problems.map((problem) => ({ problem })),
       });
 
       await onRefreshWishlists();

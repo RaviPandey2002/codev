@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
+  Bookmark,
   Code2,
   Plus,
   ArrowRight,
@@ -27,26 +28,13 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { DashboardWishlistsSection } from '@/components/dashboard/DashboardWishlistsSection';
 import { useAuthStore } from '@/stores/auth.store';
 import { listRoomsApi, createRoomApi, joinRoomApi, deleteOrLeaveRoomApi } from '@/api/rooms';
+import { listWishlistsApi } from '@/api/wishlists';
 import { getApiErrorMessage } from '@/lib/api';
-import type { RoomDTO, RoomTemplate, RoomSourceType, ArenaPlatform } from '@codev/shared';
-
-function formatRelativeTime(dateString: string): string {
-  try {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
-
-    if (diffSec < 60) return 'Just now';
-    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-    if (diffSec < 172800) return 'Yesterday';
-    return date.toLocaleDateString();
-  } catch {
-    return 'Recently';
-  }
-}
+import { formatRelativeTime } from '@/lib/utils';
+import type { RoomDTO, RoomTemplate, RoomSourceType, ArenaPlatform, WishlistDTO } from '@codev/shared';
 
 const SOURCE_TYPE_LABELS: Record<string, string> = {
   SCRATCHPAD: 'Editor',
@@ -64,11 +52,30 @@ export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const activeSection: 'WORKSPACES' | 'WISHLISTS' =
+    searchParams.get('tab') === 'wishlists' ? 'WISHLISTS' : 'WORKSPACES';
+
+  const setActiveSection = (section: 'WORKSPACES' | 'WISHLISTS') => {
+    const next = new URLSearchParams(searchParams);
+    if (section === 'WISHLISTS') {
+      next.set('tab', 'wishlists');
+    } else {
+      next.delete('tab');
+    }
+    setSearchParams(next, { replace: true });
+  };
 
   // Rooms Data State
   const [workspaces, setWorkspaces] = useState<RoomDTO[]>([]);
   const [isLoadingRooms, setIsLoadingRooms] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
+
+  // Wishlists Data State
+  const [wishlists, setWishlists] = useState<WishlistDTO[]>([]);
+  const [isLoadingWishlists, setIsLoadingWishlists] = useState(true);
+  const [wishlistsError, setWishlistsError] = useState<string | null>(null);
 
   // Filters & Views
   const [joinCode, setJoinCode] = useState('');
@@ -94,7 +101,7 @@ export default function DashboardPage() {
   const [createModalError, setCreateModalError] = useState<string | null>(null);
 
   // Load user workspaces
-  const fetchWorkspaces = async () => {
+  const fetchWorkspaces = useCallback(async () => {
     try {
       setIsLoadingRooms(true);
       setApiError(null);
@@ -105,11 +112,25 @@ export default function DashboardPage() {
     } finally {
       setIsLoadingRooms(false);
     }
-  };
+  }, []);
+
+  const fetchWishlists = useCallback(async () => {
+    try {
+      setIsLoadingWishlists(true);
+      setWishlistsError(null);
+      const data = await listWishlistsApi();
+      setWishlists(data);
+    } catch (err) {
+      setWishlistsError(getApiErrorMessage(err, 'Failed to load wishlists'));
+    } finally {
+      setIsLoadingWishlists(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchWorkspaces();
-  }, []);
+    fetchWishlists();
+  }, [fetchWorkspaces, fetchWishlists]);
 
   // Escape to close modal + auto-focus first input on open
   useEffect(() => {
@@ -342,6 +363,63 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* Primary Section Switcher: Workspaces vs. My Wishlists */}
+        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-card/50 border border-border/60 w-fit">
+          <button
+            type="button"
+            onClick={() => setActiveSection('WORKSPACES')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              activeSection === 'WORKSPACES'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <FolderGit2 size={13} />
+            <span>Workspaces</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                activeSection === 'WORKSPACES'
+                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                  : 'bg-muted text-muted-foreground'
+              }`}
+            >
+              {workspaces.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSection('WISHLISTS')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              activeSection === 'WISHLISTS'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Bookmark size={13} className={activeSection === 'WISHLISTS' ? '' : 'text-amber-500'} />
+            <span>My Wishlists</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                activeSection === 'WISHLISTS'
+                  ? 'bg-primary-foreground/20 text-primary-foreground'
+                  : 'bg-muted text-muted-foreground'
+              }`}
+            >
+              {wishlists.length}
+            </span>
+          </button>
+        </div>
+
+        {activeSection === 'WISHLISTS' ? (
+          <DashboardWishlistsSection
+            wishlists={wishlists}
+            isLoadingWishlists={isLoadingWishlists}
+            wishlistsError={wishlistsError}
+            onRefreshWishlists={fetchWishlists}
+            workspaces={workspaces}
+          />
+        ) : (
+          <>
         {/* Row 2: Instant Workspace Launchers / Templates */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -791,6 +869,8 @@ export default function DashboardPage() {
             </div>
           )}
         </div>
+          </>
+        )}
       </main>
 
       {/* New Workspace Modal */}

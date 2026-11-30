@@ -1,22 +1,24 @@
 import { AlertCircle, ArrowLeft, CheckCircle2, Code2, Loader2, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 
 import { getRoomDetailsApi } from '@/api/rooms';
 import { getCompanionProblemByTokenApi, getLatestCompanionProblemApi, importProblemApi } from '@/api/problems';
+import { getWishlistDetailApi } from '@/api/wishlists';
 import { ContextColumn } from '@/components/room/ContextColumn';
 import { EditorColumn } from '@/components/room/EditorColumn';
 import { IoColumn } from '@/components/room/IoColumn';
 import { RoomNavbar } from '@/components/room/RoomNavbar';
 import { ShareModal } from '@/components/room/ShareModal';
 import { type ColumnId, inferInitialLanguage } from '@/components/room/room.constants';
+import { CURATED_WISHLISTS, curatedWishlistToProblems } from '@/components/room/wishlists.constants';
 import { Button } from '@/components/ui/button';
 import { useRoomWorkspace } from '@/hooks/useRoomWorkspace';
 import { useWorkspaceLayout } from '@/hooks/useWorkspaceLayout';
 import { getApiErrorMessage } from '@/lib/api';
 import { decodeProblemData } from '@/lib/problemImporter';
 import { useAuthStore } from '@/stores/auth.store';
-import type { ArenaPlatform, RoomDTO, RoomRole } from '@codev/shared';
+import type { ArenaPlatform, ProblemData, RoomDTO, RoomRole } from '@codev/shared';
 
 export default function RoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
@@ -32,7 +34,34 @@ export default function RoomPage() {
   const [copiedId, setCopiedId] = useState(false);
   const [peerCount, setPeerCount] = useState(1);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
-  const [importNotification, setImportNotification] = useState<{ title: string; count: number } | null>(null);
+  const [importNotification, setImportNotification] = useState<{
+    title: string;
+    count: number;
+    subtitle?: string;
+  } | null>(null);
+  const importToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showImportToast = useCallback(
+    (toast: { title: string; count: number; subtitle?: string }) => {
+      if (importToastTimerRef.current) {
+        clearTimeout(importToastTimerRef.current);
+      }
+      setImportNotification(toast);
+      importToastTimerRef.current = setTimeout(() => {
+        setImportNotification(null);
+        importToastTimerRef.current = null;
+      }, 4500);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (importToastTimerRef.current) {
+        clearTimeout(importToastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Personal safety lock: lets any editor switch to read-only viewing mode
   const [isSelfViewOnly, setIsSelfViewOnly] = useState(false);
@@ -148,6 +177,30 @@ export default function RoomPage() {
     };
   }, [roomId, setLanguage]);
 
+  const enrichLeetCodeSnippetsIfNeeded = useCallback(
+    async (prob: ProblemData, autoSelect: boolean) => {
+      if (
+        prob.platform !== 'LEETCODE' ||
+        (prob.codeSnippets && prob.codeSnippets.length > 0) ||
+        !prob.url
+      ) {
+        return;
+      }
+      try {
+        const enriched = await importProblemApi({
+          urlOrId: prob.url,
+          platform: 'LEETCODE',
+        });
+        if (enriched?.codeSnippets && enriched.codeSnippets.length > 0) {
+          handleAddToQueue({ ...prob, codeSnippets: enriched.codeSnippets }, autoSelect);
+        }
+      } catch {
+        // Keep existing problem without snippets
+      }
+    },
+    [handleAddToQueue]
+  );
+
   // Listen for externally imported problems (Bookmarklet, extension, or deep link)
   useEffect(() => {
     // Set tab name so bookmarklet window.open targets this existing workspace tab directly
@@ -158,13 +211,13 @@ export default function RoomPage() {
       if (hash.startsWith('#addProblem=')) {
         const encoded = hash.replace('#addProblem=', '');
         const problem = decodeProblemData(encoded);
-        if (problem) {
+        if (problem && !isEffectiveReadOnly) {
           handleAddToQueue(problem, true);
-          setImportNotification({
+          showImportToast({
             title: problem.title,
             count: problem.sampleCases?.length || 0,
           });
-          setTimeout(() => setImportNotification(null), 4500);
+          void enrichLeetCodeSnippetsIfNeeded(problem, true);
         }
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
@@ -173,34 +226,16 @@ export default function RoomPage() {
     processHash();
     window.addEventListener('hashchange', processHash);
 
-    const handleMessage = async (e: MessageEvent) => {
+    const handleMessage = (e: MessageEvent) => {
       if (e.data?.type === 'CODEV_ADD_PROBLEM' && e.data.problem) {
-        const prob = e.data.problem;
+        if (isEffectiveReadOnly) return;
+        const prob = e.data.problem as ProblemData;
         handleAddToQueue(prob, true);
-        setImportNotification({
+        showImportToast({
           title: prob.title,
           count: prob.sampleCases?.length || 0,
         });
-        setTimeout(() => setImportNotification(null), 4500);
-
-        // Fallback: If snippets are missing for a LeetCode problem, enrich via importProblemApi
-        if (
-          prob.platform === 'LEETCODE' &&
-          (!prob.codeSnippets || prob.codeSnippets.length === 0) &&
-          prob.url
-        ) {
-          try {
-            const enriched = await importProblemApi({
-              urlOrId: prob.url,
-              platform: 'LEETCODE',
-            });
-            if (enriched?.codeSnippets && enriched.codeSnippets.length > 0) {
-              handleAddToQueue({ ...prob, codeSnippets: enriched.codeSnippets }, true);
-            }
-          } catch {
-            // Keep existing problem without snippets
-          }
-        }
+        void enrichLeetCodeSnippetsIfNeeded(prob, true);
       }
     };
     window.addEventListener('message', handleMessage);
@@ -209,22 +244,22 @@ export default function RoomPage() {
       window.removeEventListener('hashchange', processHash);
       window.removeEventListener('message', handleMessage);
     };
-  }, [handleAddToQueue]);
+  }, [handleAddToQueue, isEffectiveReadOnly, showImportToast, enrichLeetCodeSnippetsIfNeeded]);
 
   // Listen for Competitive Companion & Chrome Extension problems scoped to this room
   useEffect(() => {
     let lastChecked = Date.now();
     const interval = setInterval(async () => {
+      if (isEffectiveReadOnly) return;
       try {
         const latest = await getLatestCompanionProblemApi(lastChecked, roomId);
         if (latest && latest.problem) {
           lastChecked = latest.timestamp;
           handleAddToQueue(latest.problem, true);
-          setImportNotification({
+          showImportToast({
             title: `[Companion] ${latest.problem.title}`,
             count: latest.problem.sampleCases?.length || 0,
           });
-          setTimeout(() => setImportNotification(null), 4500);
         }
       } catch {
         // Silently ignore if unauthenticated or network hiccup
@@ -232,45 +267,119 @@ export default function RoomPage() {
     }, 2000);
 
     return () => clearInterval(interval);
-  }, [handleAddToQueue, roomId]);
+  }, [handleAddToQueue, roomId, isEffectiveReadOnly, showImportToast]);
 
-  // Handle problem forwarded from /import launcher (?importToken=... or router state)
+  // Handle problem(s) forwarded from /import launcher or Dashboard Wishlist launcher
   useEffect(() => {
-    if (!isSynced) return;
+    if (!isSynced || isLoading || isEffectiveReadOnly) return;
     const token = searchParams.get('importToken');
-    const stateProblem = (location.state as { importedProblem?: any } | null)?.importedProblem;
-    const importKey = token || (stateProblem ? `state:${stateProblem.title}` : null);
-    if (!importKey || consumedImportRef.current === importKey) return;
+    const wishlistIdParam = searchParams.get('wishlistId');
+    const curatedIdParam = searchParams.get('curatedId');
 
+    const navState = location.state as {
+      importedProblem?: ProblemData;
+      importedProblems?: ProblemData[];
+      wishlistName?: string;
+    } | null;
+
+    const stateProblem = navState?.importedProblem;
+    const stateProblems = navState?.importedProblems;
+
+    const importKey =
+      token ||
+      wishlistIdParam ||
+      curatedIdParam ||
+      (stateProblem ? `state:${stateProblem.title}` : null) ||
+      (stateProblems && stateProblems.length > 0
+        ? `wishlistState:${navState?.wishlistName || stateProblems[0].title}:${stateProblems.length}`
+        : null);
+
+    if (!importKey || consumedImportRef.current === importKey) return;
     consumedImportRef.current = importKey;
 
-    const finishImport = (prob: any) => {
-      handleAddToQueue(prob, true);
-      setImportNotification({
-        title: prob.title,
-        count: prob.sampleCases?.length || 0,
-      });
-      setTimeout(() => setImportNotification(null), 4500);
-      if (token) {
+    const cleanupQueryParams = () => {
+      if (token || wishlistIdParam || curatedIdParam) {
         const next = new URLSearchParams(searchParams);
         next.delete('importToken');
+        next.delete('wishlistId');
+        next.delete('curatedId');
         setSearchParams(next, { replace: true });
       }
     };
 
+    const finishBatchImport = (probs: ProblemData[], label?: string) => {
+      if (probs.length === 0) {
+        cleanupQueryParams();
+        return;
+      }
+      probs.forEach((prob, idx) => {
+        const shouldSelect = idx === 0;
+        handleAddToQueue(prob, shouldSelect);
+        void enrichLeetCodeSnippetsIfNeeded(prob, shouldSelect);
+      });
+      showImportToast({
+        title: probs.length === 1 ? probs[0].title : label || 'Wishlist Folder',
+        count: probs.length === 1 ? probs[0].sampleCases?.length || 0 : probs.length,
+        subtitle:
+          probs.length > 1
+            ? `Loaded ${probs.length} problems into Session Playlist`
+            : undefined,
+      });
+      cleanupQueryParams();
+    };
+
     if (stateProblem) {
-      finishImport(stateProblem);
+      finishBatchImport([stateProblem]);
+      return;
+    }
+
+    if (stateProblems && stateProblems.length > 0) {
+      finishBatchImport(stateProblems, navState?.wishlistName);
       return;
     }
 
     if (token) {
       getCompanionProblemByTokenApi(token)
-        .then((prob) => finishImport(prob))
+        .then((prob) => finishBatchImport([prob]))
         .catch(() => {
-          // Ignore expired token
+          cleanupQueryParams();
         });
+      return;
     }
-  }, [isSynced, searchParams, setSearchParams, location.state, handleAddToQueue]);
+
+    if (wishlistIdParam) {
+      getWishlistDetailApi(wishlistIdParam)
+        .then((detail) =>
+          finishBatchImport(
+            detail.items.map((item) => item.problem),
+            detail.name
+          )
+        )
+        .catch(() => {
+          cleanupQueryParams();
+        });
+      return;
+    }
+
+    if (curatedIdParam) {
+      const curated = CURATED_WISHLISTS.find((c) => c.id === curatedIdParam);
+      if (curated) {
+        finishBatchImport(curatedWishlistToProblems(curated), curated.title);
+      } else {
+        cleanupQueryParams();
+      }
+    }
+  }, [
+    isSynced,
+    isLoading,
+    isEffectiveReadOnly,
+    searchParams,
+    setSearchParams,
+    location.state,
+    handleAddToQueue,
+    showImportToast,
+    enrichLeetCodeSnippetsIfNeeded,
+  ]);
 
   const copyRoomLink = () => {
     if (!roomId) return;
@@ -519,7 +628,8 @@ export default function RoomPage() {
               {importNotification.title}
             </p>
             <p className="text-[11px] text-muted-foreground">
-              Added to Session Playlist • {importNotification.count} testcases loaded
+              {importNotification.subtitle ||
+                `Added to Session Playlist • ${importNotification.count} testcases loaded`}
             </p>
           </div>
           <button
