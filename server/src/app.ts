@@ -51,8 +51,15 @@ app.register(cors, {
     const reqOrigin = req.headers.origin;
     const url = req.url || '';
 
+    const isExtensionOrigin = Boolean(
+      reqOrigin &&
+        (reqOrigin.startsWith('chrome-extension://') || reqOrigin.startsWith('moz-extension://'))
+    );
+
     const isExtensionEndpoint =
-      url.startsWith('/problems/companion') || url.startsWith('/problems/extension');
+      url.startsWith('/problems/companion') ||
+      url.startsWith('/problems/extension') ||
+      (isExtensionOrigin && (url.startsWith('/wishlists') || url.startsWith('/rooms')));
 
     if (isExtensionEndpoint) {
       const extraOrigins = getExtraCompanionOrigins();

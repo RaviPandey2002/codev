@@ -23,8 +23,6 @@ import {
   Trash2,
   Cpu,
   Puzzle,
-  Zap,
-  ExternalLink,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -32,13 +30,11 @@ import { Input } from '@/components/ui/input';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { DashboardWishlistsSection } from '@/components/dashboard/DashboardWishlistsSection';
 import { useAuthStore } from '@/stores/auth.store';
-import { useExtensionInboxStore } from '@/stores/extensionInbox.store';
 import { listRoomsApi, createRoomApi, joinRoomApi, deleteOrLeaveRoomApi } from '@/api/rooms';
 import { listWishlistsApi } from '@/api/wishlists';
 import { getApiErrorMessage } from '@/lib/api';
 import { formatRelativeTime } from '@/lib/utils';
 import {
-  getProblemExternalUrl,
   type RoomDTO,
   type RoomTemplate,
   type RoomSourceType,
@@ -102,71 +98,6 @@ export default function DashboardPage() {
   const [wishlists, setWishlists] = useState<WishlistDTO[]>([]);
   const [isLoadingWishlists, setIsLoadingWishlists] = useState(true);
   const [wishlistsError, setWishlistsError] = useState<string | null>(null);
-
-  // Extension Pending Inbox
-  const pendingProblems = useExtensionInboxStore((s) => s.pendingProblems);
-  const refreshPendingInbox = useExtensionInboxStore((s) => s.refreshFromServer);
-  const consumePendingItems = useExtensionInboxStore((s) => s.consumeItems);
-  const clearAllPending = useExtensionInboxStore((s) => s.clearAll);
-  const [isLaunchingPending, setIsLaunchingPending] = useState(false);
-  const [targetPendingRoomId, setTargetPendingRoomId] = useState('');
-
-  useEffect(() => {
-    void refreshPendingInbox();
-  }, [refreshPendingInbox]);
-
-  useEffect(() => {
-    if (!targetPendingRoomId && workspaces.length > 0) {
-      const firstCp = workspaces.find((w) => w.sourceType === 'COMPILER');
-      setTargetPendingRoomId((firstCp || workspaces[0]).id);
-    }
-  }, [workspaces, targetPendingRoomId]);
-
-  const handleLaunchNewArenaWithPending = async () => {
-    if (pendingProblems.length === 0 || isLaunchingPending) return;
-    try {
-      setIsLaunchingPending(true);
-      setApiError(null);
-      const first = pendingProblems[0].problem;
-      const roomName =
-        pendingProblems.length === 1
-          ? first.title.slice(0, 60)
-          : `${first.platform === 'LEETCODE' ? 'LeetCode' : 'CF'} Session (${pendingProblems.length} problems)`;
-
-      const room = await createRoomApi({
-        name: roomName,
-        template: 'cpp',
-        sourceType: 'COMPILER',
-        arenaPlatform: first.platform || 'CODEFORCES',
-      });
-
-      const problemsToLoad = pendingProblems.map((p) => p.problem);
-      const keysToConsume = pendingProblems.map((p) => p.key);
-      await consumePendingItems(keysToConsume);
-      navigate(`/rooms/${room.id}`, {
-        state: {
-          importedProblems: problemsToLoad,
-          wishlistName: 'Extension Inbox',
-        },
-      });
-    } catch (err) {
-      setApiError(getApiErrorMessage(err, 'Failed to launch workspace with captured problems'));
-      setIsLaunchingPending(false);
-    }
-  };
-
-  const handleOpenPendingInExistingRoom = async () => {
-    if (pendingProblems.length === 0 || !targetPendingRoomId || isLaunchingPending) return;
-    const problemsToLoad = pendingProblems.map((p) => p.problem);
-    const keysToConsume = pendingProblems.map((p) => p.key);
-    await consumePendingItems(keysToConsume);
-    navigate(`/rooms/${targetPendingRoomId}`, {
-      state: {
-        importedProblems: problemsToLoad,
-        wishlistName: 'Extension Inbox',
-      },
-    });
-  };
 
   // Filters & Views
   const [joinCode, setJoinCode] = useState('');
@@ -247,6 +178,17 @@ export default function DashboardPage() {
     fetchWorkspaces();
     fetchWishlists();
   }, [fetchWorkspaces, fetchWishlists]);
+
+  useEffect(() => {
+    const handleExtensionWishlistSync = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type === 'CODEV_WISHLIST_UPDATED') {
+        void fetchWishlists();
+      }
+    };
+    window.addEventListener('message', handleExtensionWishlistSync);
+    return () => window.removeEventListener('message', handleExtensionWishlistSync);
+  }, [fetchWishlists]);
 
   // Escape to close modal + auto-focus first input on open
   useEffect(() => {
@@ -478,124 +420,6 @@ export default function DashboardPage() {
             </Button>
           </div>
         </div>
-
-        {/* Extension Pending Imports Inbox */}
-        {pendingProblems.length > 0 && (
-          <section className="rounded-2xl border border-emerald-500/35 bg-emerald-500/5 p-4 sm:p-5 space-y-3 shadow-xs animate-in fade-in-0 duration-150">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="h-7 w-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500 shrink-0">
-                  <Zap size={14} />
-                </div>
-                <div>
-                  <h2 className="text-xs sm:text-sm font-bold text-foreground flex items-center gap-1.5">
-                    <span>Captured from CodeV Extension</span>
-                    <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-500 font-mono text-[10px] font-bold">
-                      {pendingProblems.length}
-                    </span>
-                  </h2>
-                  <p className="text-[11px] text-muted-foreground">
-                    Questions added from LeetCode/Codeforces while no room was open. Load them into any workspace:
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void clearAllPending()}
-                className="self-start sm:self-auto text-[11px] font-medium text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
-              >
-                Dismiss All
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {pendingProblems.map((entry) => {
-                const extUrl = getProblemExternalUrl(entry.problem);
-                return (
-                  <div
-                    key={entry.key}
-                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg border border-border/70 bg-card/80 text-xs"
-                  >
-                    <span className="text-[9px] font-mono uppercase font-bold px-1 py-0.2 rounded bg-primary/15 text-primary">
-                      {entry.problem.platform === 'LEETCODE' ? 'LC' : 'CF'}
-                    </span>
-                    <span className="font-medium text-foreground truncate max-w-[200px]">
-                      {entry.problem.title}
-                    </span>
-                    {extUrl && (
-                      <a
-                        href={extUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-muted-foreground hover:text-primary p-0.5"
-                        title="Open source problem"
-                      >
-                        <ExternalLink size={10} />
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void consumePendingItems([entry.key])}
-                      className="text-muted-foreground hover:text-destructive p-0.5 rounded cursor-pointer"
-                      title="Remove from inbox"
-                    >
-                      <X size={11} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-emerald-500/20">
-              {workspaces.length > 0 ? (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <select
-                    value={targetPendingRoomId}
-                    onChange={(e) => setTargetPendingRoomId(e.target.value)}
-                    className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring max-w-[220px]"
-                  >
-                    {workspaces.map((ws) => (
-                      <option key={ws.id} value={ws.id}>
-                        {ws.name} (#{ws.id})
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={!targetPendingRoomId || isLaunchingPending}
-                    onClick={() => void handleOpenPendingInExistingRoom()}
-                    className="h-8 text-xs gap-1 cursor-pointer"
-                  >
-                    <span>Load into Room</span>
-                    <ArrowRight size={12} />
-                  </Button>
-                </div>
-              ) : (
-                <span />
-              )}
-
-              <Button
-                type="button"
-                size="sm"
-                disabled={isLaunchingPending}
-                onClick={() => void handleLaunchNewArenaWithPending()}
-                className="h-8 text-xs font-semibold gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-              >
-                {isLaunchingPending ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : (
-                  <Plus size={13} />
-                )}
-                <span>
-                  Create New CP Arena with {pendingProblems.length === 1 ? 'Question' : `All ${pendingProblems.length}`}
-                </span>
-              </Button>
-            </div>
-          </section>
-        )}
 
         {/* Primary Section Switcher: Workspaces vs. My Wishlists */}
         <div className="flex items-center gap-1.5 p-1 rounded-xl bg-card/50 border border-border/60 w-fit">

@@ -191,7 +191,7 @@ export default function ExtensionPage() {
               </div>
               <h3 className="font-semibold text-sm">Load Unpacked</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Click <strong>Load unpacked</strong>, select the extracted folder, and click <strong>Open in CodeV</strong> directly on any Codeforces or LeetCode problem.
+                Click <strong>Load unpacked</strong>, select the extracted folder, and use the <strong>+ Add | Target ▾</strong> pill on Codeforces or LeetCode to save directly to a Wishlist or Room Session.
               </p>
             </div>
           </div>

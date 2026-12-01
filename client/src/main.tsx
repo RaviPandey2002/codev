@@ -7,6 +7,7 @@ import './index.css'
 import '@/stores/theme.store'
 
 import { useAuthStore } from '@/stores/auth.store'
+import { initExtensionAuthBridge } from '@/lib/extensionBridge'
 import { ProtectedRoute } from '@/components/ProtectedRoute'
 import { LoadingScreen } from '@/components/LoadingScreen'
 
@@ -26,6 +27,7 @@ function App() {
   const checkAuth = useAuthStore((s) => s.checkAuth)
 
   useEffect(() => {
+    initExtensionAuthBridge()
     checkAuth()
   }, [checkAuth])
 

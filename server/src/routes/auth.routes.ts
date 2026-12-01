@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyReply } from 'fastify'
+import jwt from 'jsonwebtoken'
 import { registerSchema, RegisterInput, loginSchema, LoginInput } from '@codev/shared'
 import { validateBody } from '../utils/validate'
 import * as authService from '../services/auth.service'
@@ -127,5 +128,29 @@ export default async function authRoutes(app: FastifyInstance) {
     return reply.status(200).send({
       user: req.user
     })
+  })
+
+  app.get('/extension-token', { preHandler: [auth] }, async (req, reply) => {
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      throw new AppError('JWT secret not initialized', 500, 'INTERNAL_SERVER_ERROR');
+    }
+
+    const token = jwt.sign(
+      {
+        userId: req.user.id,
+        email: req.user.email,
+        username: req.user.username,
+        scope: 'extension',
+      },
+      jwtSecret,
+      { expiresIn: '7d' }
+    );
+
+    return reply.status(200).send({
+      token,
+      user: req.user,
+      expiresIn: '7d',
+    });
   })
 }

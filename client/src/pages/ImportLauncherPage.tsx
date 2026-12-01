@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
@@ -15,7 +15,9 @@ import {
 } from 'lucide-react';
 import { getCompanionProblemByTokenApi, getLatestCompanionProblemApi } from '@/api/problems';
 import { createRoomApi, listRoomsApi } from '@/api/rooms';
+import { listWishlistsApi } from '@/api/wishlists';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { SaveToWishlistButton } from '@/components/room/SaveToWishlistButton';
 import { Button } from '@/components/ui/button';
 import { getApiErrorMessage } from '@/lib/api';
 import {
@@ -23,6 +25,7 @@ import {
   type ProblemData,
   type RoomDTO,
   type RoomTemplate,
+  type WishlistDTO,
 } from '@codev/shared';
 
 export default function ImportLauncherPage() {
@@ -32,10 +35,20 @@ export default function ImportLauncherPage() {
 
   const [problem, setProblem] = useState<ProblemData | null>(null);
   const [rooms, setRooms] = useState<RoomDTO[]>([]);
+  const [wishlists, setWishlists] = useState<WishlistDTO[]>([]);
   const [selectedLang, setSelectedLang] = useState<RoomTemplate>('cpp');
   const [isLoading, setIsLoading] = useState(true);
   const [isLaunching, setIsLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const refreshWishlists = useCallback(async () => {
+    try {
+      const data = await listWishlistsApi();
+      setWishlists(data);
+    } catch {
+      // Keep previous list on transient error
+    }
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -45,7 +58,7 @@ export default function ImportLauncherPage() {
         setIsLoading(true);
         setError(null);
 
-        const [probData, roomList] = await Promise.all([
+        const [probData, roomList, wishlistList] = await Promise.all([
           token
             ? getCompanionProblemByTokenApi(token)
             : getLatestCompanionProblemApi(0).then((res) => {
@@ -55,10 +68,12 @@ export default function ImportLauncherPage() {
                 return res.problem;
               }),
           listRoomsApi().catch(() => [] as RoomDTO[]),
+          listWishlistsApi().catch(() => [] as WishlistDTO[]),
         ]);
 
         if (!mounted) return;
         setProblem(probData);
+        setWishlists(wishlistList);
 
         // Put CP Arena rooms first, sorted by most recently updated
         const sorted = [...roomList].sort((a, b) => {
@@ -212,7 +227,7 @@ export default function ImportLauncherPage() {
                 <span>{problem.sampleCases?.length || 0} sample test cases</span>
               </div>
 
-              {/* Action 1: Create New CP Arena */}
+              {/* Action 1: Create New CP Arena or Save to Wishlist */}
               <div className="pt-3 border-t border-border/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <Terminal size={14} className="text-primary shrink-0" />
@@ -230,20 +245,28 @@ export default function ImportLauncherPage() {
                   </select>
                 </div>
 
-                <Button
-                  size="sm"
-                  disabled={isLaunching}
-                  onClick={handleCreateAndOpen}
-                  className="gap-1.5 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                >
-                  {isLaunching ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : (
-                    <Plus size={14} />
-                  )}
-                  <span>Create New CP Arena &amp; Open</span>
-                  <ArrowRight size={14} />
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SaveToWishlistButton
+                    problem={problem}
+                    wishlists={wishlists}
+                    onWishlistsUpdated={refreshWishlists}
+                  />
+
+                  <Button
+                    size="sm"
+                    disabled={isLaunching}
+                    onClick={handleCreateAndOpen}
+                    className="gap-1.5 font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                  >
+                    {isLaunching ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Plus size={14} />
+                    )}
+                    <span>Create New CP Arena &amp; Open</span>
+                    <ArrowRight size={14} />
+                  </Button>
+                </div>
               </div>
             </section>
 

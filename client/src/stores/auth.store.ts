@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { api } from '@/lib/api';
+import { publishExtensionAuthState } from '@/lib/extensionBridge';
 
 export interface User {
   id: string;
@@ -45,6 +46,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   setUser: (user) => {
     setupRefreshHeartbeat(Boolean(user));
     set({ user, isLoading: false });
+    void publishExtensionAuthState(user);
   },
 
   checkAuth: async () => {
@@ -52,9 +54,11 @@ export const useAuthStore = create<AuthState>((set) => ({
       const res = await api.get<{ user: User }>('/auth/me');
       setupRefreshHeartbeat(true);
       set({ user: res.data.user, isLoading: false });
+      void publishExtensionAuthState(res.data.user);
     } catch {
       setupRefreshHeartbeat(false);
       set({ user: null, isLoading: false });
+      void publishExtensionAuthState(null);
     }
   },
 
@@ -64,6 +68,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       await api.post('/auth/logout');
     } finally {
       set({ user: null, isLoading: false });
+      void publishExtensionAuthState(null);
     }
   }
 }))
