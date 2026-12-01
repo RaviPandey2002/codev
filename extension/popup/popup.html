@@ -58,8 +58,26 @@
         <div id="problem-title" class="problem-title">Detecting problem...</div>
         <div id="problem-meta" class="problem-meta"></div>
 
+        <!-- Account Sync Bar -->
+        <div id="auth-row" class="auth-row">
+          <span id="auth-status-text" class="auth-status-text">Checking account...</span>
+          <button id="auth-signin-btn" type="button" class="link-btn-primary hidden">Sign in ↗</button>
+        </div>
+
+        <!-- Target Destination Selector -->
+        <div class="target-row">
+          <span class="target-label">Destination</span>
+          <select id="target-room-select" class="target-select" title="Select target CodeV workspace or Wishlist">
+            <option value='{"type":"launcher","id":"__LAUNCHER__","label":"New Arena"}'>New CP Arena (/import) ↗</option>
+          </select>
+        </div>
+
         <button id="send-btn" class="btn btn-primary" disabled>
-          <span>⚡ Send to CodeV Arena</span>
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          <span>Add to CodeV</span>
         </button>
       </div>
 

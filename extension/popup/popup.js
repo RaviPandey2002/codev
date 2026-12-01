@@ -1,9 +1,17 @@
+const ICON_PLUS_SVG =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
+const ICON_SPINNER_SVG =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+
 document.addEventListener('DOMContentLoaded', async () => {
   const statusPill = document.getElementById('status-pill');
   const statusText = document.getElementById('status-text');
   const problemTitleEl = document.getElementById('problem-title');
   const problemMetaEl = document.getElementById('problem-meta');
   const platformBadge = document.getElementById('platform-badge');
+  const authStatusText = document.getElementById('auth-status-text');
+  const authSigninBtn = document.getElementById('auth-signin-btn');
+  const targetRoomSelect = document.getElementById('target-room-select');
   const sendBtn = document.getElementById('send-btn');
   const feedbackBanner = document.getElementById('feedback-banner');
   const lastSentSection = document.getElementById('last-sent-section');
@@ -19,6 +27,25 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let currentProblem = null;
   let activeConfig = await getCodevConfig();
+  let selectedTarget = { type: 'launcher', id: '__LAUNCHER__', label: 'New Arena' };
+
+  function setSendButtonState(sending) {
+    sendBtn.disabled = sending || !currentProblem;
+    sendBtn.innerHTML = sending ? ICON_SPINNER_SVG : ICON_PLUS_SVG;
+    const labelSpan = document.createElement('span');
+    if (sending) {
+      labelSpan.textContent = 'Adding...';
+    } else if (selectedTarget?.type === 'wishlist') {
+      labelSpan.textContent = `Save to "${selectedTarget.label || 'Wishlist'}"`;
+    } else if (selectedTarget?.type === 'session') {
+      labelSpan.textContent = `Add to "${selectedTarget.label || 'Room'}"`;
+    } else if (selectedTarget?.type === 'room') {
+      labelSpan.textContent = `Open "${selectedTarget.label || 'Room'}" & Add`;
+    } else {
+      labelSpan.textContent = 'Open in CodeV (/import)';
+    }
+    sendBtn.appendChild(labelSpan);
+  }
 
   function syncUiToConfig(cfg) {
     activeConfig = cfg;
@@ -29,7 +56,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const host = new URL(cfg.clientUrl).host;
       footerLink.innerText = `Open CodeV Arena (${host}) ↗`;
     } catch {
-      footerLink.innerText = `Open CodeV Arena ↗`;
+      footerLink.innerText = 'Open CodeV Arena ↗';
     }
   }
 
@@ -71,8 +98,100 @@ document.addEventListener('DOMContentLoaded', async () => {
     return false;
   }
 
+  function serializeTarget(t) {
+    return JSON.stringify({ type: t.type, id: t.id || '', label: t.label || '' });
+  }
+
+  function appendOptGroup(label, items) {
+    if (!items || items.length === 0) return;
+    const grp = document.createElement('optgroup');
+    grp.label = label;
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = serializeTarget(item.target);
+      opt.textContent = item.text;
+      grp.appendChild(opt);
+    }
+    targetRoomSelect.appendChild(grp);
+  }
+
+  function populateTargets() {
+    chrome.runtime.sendMessage({ action: 'GET_TARGETS' }, (res) => {
+      if (chrome.runtime.lastError || !res) return;
+
+      if (res.authenticated) {
+        const uname = res.user?.username ? `@${res.user.username}` : 'CodeV Account';
+        authStatusText.textContent = `Connected: ${uname}`;
+        authStatusText.className = 'auth-status-text authed';
+        authSigninBtn.classList.add('hidden');
+      } else {
+        authStatusText.textContent = 'Sign in to enable Wishlists & Saved Rooms';
+        authStatusText.className = 'auth-status-text';
+        authSigninBtn.classList.remove('hidden');
+      }
+
+      const openRooms = Array.isArray(res.openRooms) ? res.openRooms : [];
+      const wishlists = Array.isArray(res.wishlists) ? res.wishlists : [];
+      const recentRooms = Array.isArray(res.recentRooms) ? res.recentRooms : [];
+      selectedTarget = res.selectedTarget || { type: 'launcher', id: '__LAUNCHER__', label: 'New Arena' };
+
+      targetRoomSelect.innerHTML = '';
+
+      appendOptGroup(
+        'Open Room Sessions (Live)',
+        openRooms.map((r) => ({
+          target: { type: 'session', id: r.roomId, label: r.title },
+          text: `${r.title} (#${r.roomId})`,
+        }))
+      );
+
+      appendOptGroup(
+        'Wishlists (Saves Directly)',
+        wishlists.map((w) => ({
+          target: { type: 'wishlist', id: w.id, label: w.name },
+          text: `${w.name} (${w.itemCount})`,
+        }))
+      );
+
+      appendOptGroup(
+        'Recent Rooms (Opens Tab)',
+        recentRooms.map((r) => ({
+          target: { type: 'room', id: r.id, label: r.name },
+          text: `${r.name} (#${r.id})`,
+        }))
+      );
+
+      appendOptGroup('Launcher', [
+        {
+          target: { type: 'launcher', id: '__LAUNCHER__', label: 'New Arena' },
+          text: 'Open CodeV Launcher (/import) ↗',
+        },
+      ]);
+
+      const desiredValue = serializeTarget(selectedTarget);
+      if (Array.from(targetRoomSelect.options).some((o) => o.value === desiredValue)) {
+        targetRoomSelect.value = desiredValue;
+      }
+      setSendButtonState(false);
+    });
+  }
+
+  authSigninBtn.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ action: 'OPEN_CODEV', path: '/login' }, () => {});
+  });
+
+  targetRoomSelect.addEventListener('change', () => {
+    try {
+      const parsed = JSON.parse(targetRoomSelect.value);
+      selectedTarget = parsed;
+      setSendButtonState(false);
+      chrome.runtime.sendMessage({ action: 'SET_TARGET', target: parsed }, () => {});
+    } catch {}
+  });
+
   syncUiToConfig(activeConfig);
   checkServer(activeConfig);
+  populateTargets();
 
   // Settings Panel Handlers
   settingsToggleBtn.addEventListener('click', () => {
@@ -80,45 +199,62 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   saveSettingsBtn.addEventListener('click', async () => {
-    const newApi = inputApiUrl.value.trim().replace(/\/+$/, '');
-    const newClient = inputClientUrl.value.trim().replace(/\/+$/, '');
-    if (!newApi || !newClient) return;
+    const rawApi = inputApiUrl.value.trim().replace(/\/+$/, '');
+    const rawClient = inputClientUrl.value.trim().replace(/\/+$/, '');
+    if (!rawApi || !rawClient) {
+      feedbackBanner.className = 'feedback-banner error';
+      feedbackBanner.innerText = 'Both Backend API URL and Web App URL are required.';
+      return;
+    }
 
-    // Request host permission for custom user-entered domains if needed
-    const originsToRequest = [];
-    for (const candidate of [newApi, newClient]) {
+    let parsedApi;
+    let parsedClient;
+    try {
+      parsedApi = new URL(rawApi);
+      parsedClient = new URL(rawClient);
+      if (
+        !['http:', 'https:'].includes(parsedApi.protocol) ||
+        !['http:', 'https:'].includes(parsedClient.protocol)
+      ) {
+        throw new Error('Only http/https URLs are supported');
+      }
+    } catch {
+      feedbackBanner.className = 'feedback-banner error';
+      feedbackBanner.innerText = 'Please enter valid http:// or https:// URLs.';
+      return;
+    }
+
+    const originsToRequest = [
+      `${parsedApi.protocol}//${parsedApi.host}/*`,
+      `${parsedClient.protocol}//${parsedClient.host}/*`,
+    ];
+
+    if (chrome.permissions?.request) {
       try {
-        const parsed = new URL(candidate);
-        originsToRequest.push(`${parsed.protocol}//${parsed.host}/*`);
+        await chrome.permissions.request({ origins: originsToRequest });
       } catch {}
     }
 
-    if (originsToRequest.length > 0 && chrome.permissions?.request) {
-      try {
-        await chrome.permissions.request({ origins: originsToRequest });
-      } catch {
-        // Optional permission prompt might fail if already statically covered
-      }
-    }
-
     await chrome.storage.sync.set({
-      codevApiUrl: newApi,
-      codevClientUrl: newClient,
+      codevApiUrl: rawApi,
+      codevClientUrl: rawClient,
     });
 
     const refreshed = await getCodevConfig();
     syncUiToConfig(refreshed);
+    populateTargets();
     const ok = await checkServer(refreshed);
     feedbackBanner.className = ok ? 'feedback-banner success' : 'feedback-banner error';
     feedbackBanner.innerText = ok
-      ? `✓ Connected to ${new URL(refreshed.apiUrl).host}`
-      : `⚠️ Could not reach ${refreshed.apiUrl}/health`;
+      ? `Connected to ${parsedApi.host}`
+      : `Could not reach ${refreshed.apiUrl}/health`;
   });
 
   resetSettingsBtn.addEventListener('click', async () => {
     await chrome.storage.sync.remove(['codevApiUrl', 'codevClientUrl']);
     const defaults = await getCodevConfig();
     syncUiToConfig(defaults);
+    populateTargets();
     await checkServer(defaults);
     feedbackBanner.className = 'feedback-banner hidden';
   });
@@ -144,7 +280,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             problemTitleEl.innerText = currentProblem.title;
             const casesCount = currentProblem.sampleCases?.length || 0;
             problemMetaEl.innerText = `${casesCount} test cases | Limits: ${currentProblem.timeLimit || '2s'}, ${currentProblem.memoryLimit || '256MB'}`;
-            sendBtn.disabled = false;
+            setSendButtonState(false);
           } else {
             problemTitleEl.innerText = tab.title.replace(/ - Codeforces.*| - LeetCode.*/i, '');
             problemMetaEl.innerText = 'Refresh this problem tab once to activate extension';
@@ -178,25 +314,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   sendBtn.addEventListener('click', async () => {
     if (!currentProblem) return;
 
-    sendBtn.disabled = true;
-    sendBtn.innerHTML = '<span>⏳ Sending...</span>';
+    setSendButtonState(true);
     feedbackBanner.className = 'feedback-banner hidden';
 
-    chrome.runtime.sendMessage({ action: 'SEND_PROBLEM', problem: currentProblem }, (response) => {
-      sendBtn.disabled = false;
-      sendBtn.innerHTML = '<span>⚡ Send to CodeV Arena</span>';
+    chrome.runtime.sendMessage(
+      { action: 'SEND_PROBLEM', problem: currentProblem, target: selectedTarget },
+      (response) => {
+        setSendButtonState(false);
 
-      if (!chrome.runtime.lastError && response && response.success) {
-        feedbackBanner.className = 'feedback-banner success';
-        feedbackBanner.innerText = response.roomId
-          ? `✓ Sent "${currentProblem.title}" to Room #${response.roomId}`
-          : `✓ Successfully sent "${currentProblem.title}" to CodeV!`;
-        lastSentSection.classList.remove('hidden');
-        lastSentTitle.innerText = `${currentProblem.title} (Just now)`;
-      } else {
-        feedbackBanner.className = 'feedback-banner error';
-        feedbackBanner.innerText = `⚠️ Failed: ${response?.error || 'Check CodeV Server URL in ⚙️'}`;
+        if (!chrome.runtime.lastError && response && response.success) {
+          feedbackBanner.className = 'feedback-banner success';
+          if (response.mode === 'wishlist') {
+            feedbackBanner.innerText = response.alreadyExists
+              ? `"${currentProblem.title}" is already in "${response.wishlistName}"`
+              : `Saved "${currentProblem.title}" to Wishlist "${response.wishlistName}"`;
+          } else if (response.mode === 'launcher') {
+            feedbackBanner.innerText = `Opening CodeV Arena launcher for "${currentProblem.title}"...`;
+          } else if (response.openedTab) {
+            feedbackBanner.innerText = `Opening "${response.roomName}" with "${currentProblem.title}"...`;
+          } else {
+            feedbackBanner.innerText = `Added "${currentProblem.title}" to "${response.roomName}"`;
+          }
+          lastSentSection.classList.remove('hidden');
+          lastSentTitle.innerText = `${currentProblem.title} (Just now)`;
+        } else {
+          feedbackBanner.className = 'feedback-banner error';
+          feedbackBanner.innerText = `Failed: ${response?.error || 'Check CodeV Server URL in Settings'}`;
+        }
       }
-    });
+    );
   });
 });

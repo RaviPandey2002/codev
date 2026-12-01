@@ -1,19 +1,10 @@
 /**
  * CodeV Arena Importer - LeetCode Content Script
- * Extracts rich problem descriptions, examples, and metadata from LeetCode.
+ * Extracts rich problem descriptions, examples (both <pre> and .example-block), and GraphQL metadata from LeetCode.
  */
 
 (function () {
   'use strict';
-
-  const ICON_BOLT =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
-  const ICON_SPINNER =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
-  const ICON_CHECK =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
-  const ICON_ALERT =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
 
   function findTitleElement() {
     const candidates = [
@@ -36,11 +27,11 @@
     return slugMatch ? slugMatch[1] : '';
   }
 
-  async function fetchLeetCodeSnippets(titleSlug) {
+  async function fetchLeetCodeGraphQL(titleSlug) {
     if (!titleSlug) return null;
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2500);
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
 
       const endpoint = `${window.location.origin}/graphql`;
       const res = await fetch(endpoint, {
@@ -50,10 +41,15 @@
         },
         signal: controller.signal,
         body: JSON.stringify({
-          query: `query getQuestionSnippets($titleSlug: String!) {
+          query: `query getQuestionMetadata($titleSlug: String!) {
             question(titleSlug: $titleSlug) {
               questionFrontendId
               title
+              difficulty
+              exampleTestcaseList
+              topicTags {
+                name
+              }
               codeSnippets {
                 lang
                 langSlug
@@ -70,9 +66,53 @@
       const json = await res.json();
       return json?.data?.question || null;
     } catch (err) {
-      console.warn('[CodeV] Failed to fetch LeetCode snippets via GraphQL:', err);
+      console.warn('[CodeV] Failed to fetch LeetCode metadata via GraphQL:', err);
       return null;
     }
+  }
+
+  function parseExamplesFromDom(contentEl) {
+    const sampleCases = [];
+
+    // 1. Parse modern LeetCode .example-block containers
+    const exampleBlocks = contentEl.querySelectorAll('.example-block');
+    if (exampleBlocks.length > 0) {
+      exampleBlocks.forEach((block, idx) => {
+        const text = block.innerText || '';
+        const inputMatch = text.match(/Input:\s*([\s\S]*?)(?=Output:|$)/i);
+        const outputMatch = text.match(/Output:\s*([\s\S]*?)(?=Explanation:|$)/i);
+        if (inputMatch || outputMatch) {
+          sampleCases.push({
+            id: String(idx + 1),
+            name: `Case ${idx + 1}`,
+            input: (inputMatch?.[1] || '').trim(),
+            output: (outputMatch?.[1] || '').trim(),
+          });
+        }
+      });
+    }
+
+    // 2. Fallback to classic <pre> blocks
+    if (sampleCases.length === 0) {
+      const preBlocks = contentEl.querySelectorAll('pre');
+      let caseIdx = 1;
+      preBlocks.forEach((pre) => {
+        const text = pre.innerText || '';
+        const inputMatch = text.match(/Input:\s*([\s\S]*?)(?=Output:|$)/i);
+        const outputMatch = text.match(/Output:\s*([\s\S]*?)(?=Explanation:|$)/i);
+        if (inputMatch && outputMatch) {
+          sampleCases.push({
+            id: String(caseIdx),
+            name: `Case ${caseIdx}`,
+            input: inputMatch[1].trim(),
+            output: outputMatch[1].trim(),
+          });
+          caseIdx++;
+        }
+      });
+    }
+
+    return sampleCases;
   }
 
   let cachedProblem = null;
@@ -89,13 +129,34 @@
 
     const slug = getTitleSlug();
     if (slug) {
-      const graphData = await fetchLeetCodeSnippets(slug);
+      const graphData = await fetchLeetCodeGraphQL(slug);
       if (graphData) {
         if (graphData.codeSnippets && graphData.codeSnippets.length > 0) {
           baseProblem.codeSnippets = graphData.codeSnippets;
         }
         if (graphData.questionFrontendId && graphData.title) {
           baseProblem.title = `${graphData.questionFrontendId}. ${graphData.title}`;
+        }
+        if (!baseProblem.difficulty && graphData.difficulty) {
+          baseProblem.difficulty = graphData.difficulty;
+        }
+        if ((!baseProblem.tags || baseProblem.tags.length === 0) && Array.isArray(graphData.topicTags)) {
+          const gqlTags = graphData.topicTags.map((t) => t.name).filter(Boolean);
+          if (gqlTags.length > 0) baseProblem.tags = gqlTags;
+        }
+
+        // Pair GraphQL exampleTestcaseList (exact multi-line inputs) with DOM outputs
+        if (Array.isArray(graphData.exampleTestcaseList) && graphData.exampleTestcaseList.length > 0) {
+          const domCases = baseProblem.sampleCases || [];
+          const merged = graphData.exampleTestcaseList.map((rawInput, i) => ({
+            id: String(i + 1),
+            name: `Case ${i + 1}`,
+            input: String(rawInput).trim(),
+            output: domCases[i]?.output || '',
+          }));
+          baseProblem.sampleCases = merged;
+          baseProblem.sampleInput = merged[0]?.input || '';
+          baseProblem.sampleOutput = merged[0]?.output || '';
         }
       }
     }
@@ -169,26 +230,7 @@
     });
     const descriptionHtml = clone.innerHTML;
 
-    // Parse Examples from <pre> blocks
-    const sampleCases = [];
-    const preBlocks = contentEl.querySelectorAll('pre');
-    let caseIdx = 1;
-
-    preBlocks.forEach((pre) => {
-      const text = pre.innerText;
-      const inputMatch = text.match(/Input:\s*([\s\S]*?)(?=Output:|$)/i);
-      const outputMatch = text.match(/Output:\s*([\s\S]*?)(?=Explanation:|$)/i);
-
-      if (inputMatch && outputMatch) {
-        sampleCases.push({
-          id: String(caseIdx),
-          name: `Case ${caseIdx}`,
-          input: inputMatch[1].trim(),
-          output: outputMatch[1].trim(),
-        });
-        caseIdx++;
-      }
-    });
+    const sampleCases = parseExamplesFromDom(contentEl);
 
     // Extract Tags
     const tags = [];
@@ -211,30 +253,18 @@
     };
   }
 
-  function showToast(message, isError = false) {
-    const existing = document.getElementById('codev-toast-msg');
-    if (existing) existing.remove();
+  let activeWidget = null;
 
-    const toast = document.createElement('div');
-    toast.id = 'codev-toast-msg';
-    toast.className = 'codev-toast';
-    toast.style.borderColor = isError ? '#ef4444' : '#10b981';
-
-    const iconWrap = document.createElement('span');
-    iconWrap.style.color = isError ? '#f87171' : '#34d399';
-    iconWrap.style.display = 'inline-flex';
-    iconWrap.innerHTML = isError ? ICON_ALERT : ICON_BOLT;
-
-    const textSpan = document.createElement('span');
-    textSpan.textContent = message;
-
-    toast.appendChild(iconWrap);
-    toast.appendChild(textSpan);
-    document.body.appendChild(toast);
-
-    setTimeout(() => {
-      if (toast.parentNode) toast.parentNode.removeChild(toast);
-    }, 4000);
+  function removeInjectedButton() {
+    if (activeWidget) {
+      activeWidget.destroy();
+      activeWidget = null;
+    }
+    const oldBtn = document.getElementById('codev-lc-export-btn');
+    const container = oldBtn?.closest('.codev-btn-container');
+    if (container?.parentNode) {
+      container.parentNode.removeChild(container);
+    }
   }
 
   function injectButton() {
@@ -245,66 +275,23 @@
       document.querySelector('.elfjS');
     if (!contentAnchor) return;
 
+    if (activeWidget) {
+      activeWidget.destroy();
+      activeWidget = null;
+    }
+
     const container = document.createElement('div');
     container.className = 'codev-btn-container';
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'codev-lc-export-btn';
-    btn.className = 'codev-btn';
-    btn.innerHTML = `${ICON_BOLT}<span>Open in CodeV</span>`;
-    btn.title = 'Send LeetCode problem & test cases to CodeV Arena';
+    if (window.CodevSplitButton?.create) {
+      activeWidget = window.CodevSplitButton.create({
+        idPrefix: 'codev-lc',
+        extractProblem: () => extractLeetCodeProblemAsync(),
+      });
+      container.appendChild(activeWidget.element);
+    }
 
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      btn.className = 'codev-btn codev-loading';
-      btn.innerHTML = `${ICON_SPINNER}<span>Fetching details...</span>`;
-
-      const problemData = await extractLeetCodeProblemAsync();
-      if (!problemData) {
-        btn.className = 'codev-btn codev-error';
-        btn.innerHTML = `${ICON_ALERT}<span>Parse Failed</span>`;
-        showToast('Could not extract problem statement', true);
-        setTimeout(() => {
-          btn.disabled = false;
-          btn.className = 'codev-btn';
-          btn.innerHTML = `${ICON_BOLT}<span>Open in CodeV</span>`;
-        }, 3000);
-        return;
-      }
-
-      btn.innerHTML = `${ICON_SPINNER}<span>Sending to CodeV...</span>`;
-
-      chrome.runtime.sendMessage(
-        { action: 'SEND_PROBLEM', problem: problemData },
-        (response) => {
-          if (chrome.runtime.lastError || !response || !response.success) {
-            btn.className = 'codev-btn codev-error';
-            btn.innerHTML = `${ICON_ALERT}<span>Retry CodeV</span>`;
-            const detail = response?.error || chrome.runtime.lastError?.message || 'Check server URL in CodeV extension popup';
-            showToast(`Could not deliver to CodeV: ${detail}`, true);
-          } else if (response.openedImportPage) {
-            btn.className = 'codev-btn codev-success';
-            btn.innerHTML = `${ICON_CHECK}<span>Opening CodeV...</span>`;
-            showToast(`Opening CodeV Arena to launch "${problemData.title}"...`);
-          } else {
-            btn.className = 'codev-btn codev-success';
-            btn.innerHTML = `${ICON_CHECK}<span>Added to CodeV</span>`;
-            showToast(`Added "${problemData.title}" (${problemData.sampleCases.length} cases) to CodeV!`);
-          }
-
-          setTimeout(() => {
-            btn.disabled = false;
-            btn.className = 'codev-btn';
-            btn.innerHTML = `${ICON_BOLT}<span>Open in CodeV</span>`;
-          }, 3200);
-        }
-      );
-    });
-
-    container.appendChild(btn);
-
-    // Option A: Place inline on the right side of the question title header row
+    // Place inline on the right side of the question title header row
     const titleEl = findTitleElement();
     const titleRow = titleEl?.closest('.flex') || titleEl?.parentElement;
 
@@ -312,44 +299,49 @@
       const computedStyle = window.getComputedStyle(titleRow);
       if (computedStyle.display !== 'flex') {
         titleRow.style.display = 'flex';
-        titleRow.style.alignItems = 'center';
+        titleRow.style.alignItems = 'flex-start';
         titleRow.style.justifyContent = 'space-between';
         titleRow.style.flexWrap = 'wrap';
-        titleRow.style.gap = '10px';
-      } else if (!titleRow.style.alignItems) {
-        titleRow.style.alignItems = 'center';
+        titleRow.style.columnGap = '12px';
+        titleRow.style.rowGap = '8px';
+      } else {
+        if (!titleRow.style.columnGap) titleRow.style.columnGap = '12px';
+        if (!titleRow.style.rowGap) titleRow.style.rowGap = '8px';
+        titleRow.style.alignItems = 'flex-start';
       }
       titleRow.appendChild(container);
       return;
     }
 
-    // Fallback: flush left above description without stray indent
     container.style.marginLeft = '0';
     container.style.marginBottom = '10px';
     contentAnchor.parentNode.insertBefore(container, contentAnchor);
   }
 
-  // Handle LeetCode SPA dynamic loads and route switches cleanly
+  // Handle LeetCode SPA dynamic loads and route switches persistently
   let lastPath = window.location.pathname;
-  const checkInterval = setInterval(() => {
+
+  function syncButtonWithRoute() {
     if (window.location.pathname !== lastPath) {
       lastPath = window.location.pathname;
-      const oldBtn = document.getElementById('codev-lc-export-btn');
-      if (oldBtn?.parentNode) oldBtn.parentNode.removeChild(oldBtn.parentNode);
+      cachedProblem = null;
+      cachedPath = '';
+      removeInjectedButton();
     }
     if (!document.getElementById('codev-lc-export-btn')) {
       injectButton();
     }
-  }, 800);
+  }
 
-  const observer = new MutationObserver(() => {
-    if (!document.getElementById('codev-lc-export-btn')) {
-      injectButton();
-    }
-  });
+  // Initial hydration retries (first 15s) + persistent MutationObserver & history listeners
+  const checkInterval = setInterval(syncButtonWithRoute, 800);
+  setTimeout(() => clearInterval(checkInterval), 15000);
+
+  const observer = new MutationObserver(syncButtonWithRoute);
   observer.observe(document.body, { childList: true, subtree: true });
 
-  setTimeout(() => clearInterval(checkInterval), 20000);
+  window.addEventListener('popstate', syncButtonWithRoute);
+  window.addEventListener('hashchange', syncButtonWithRoute);
 
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     if (request.action === 'GET_PROBLEM_DATA') {
@@ -360,7 +352,7 @@
         .catch(() => {
           sendResponse({ problem: extractLeetCodeProblem() });
         });
-      return true; // Keep channel open for async response
+      return true;
     }
   });
 })();

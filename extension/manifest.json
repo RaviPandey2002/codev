@@ -52,7 +52,7 @@
         "*://*.codeforces.com/problemset/problem/*",
         "*://*.codeforces.com/gym/*/problem/*"
       ],
-      "js": ["content/codeforces.js"],
+      "js": ["content/split-button.js", "content/codeforces.js"],
       "css": ["content/content.css"],
       "run_at": "document_idle"
     },
@@ -61,7 +61,7 @@
         "*://leetcode.com/problems/*",
         "*://*.leetcode.com/problems/*"
       ],
-      "js": ["content/leetcode.js"],
+      "js": ["content/split-button.js", "content/leetcode.js"],
       "css": ["content/content.css"],
       "run_at": "document_idle"
     }

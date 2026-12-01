@@ -6,15 +6,6 @@
 (function () {
   'use strict';
 
-  const ICON_BOLT =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
-  const ICON_SPINNER =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
-  const ICON_CHECK =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
-  const ICON_ALERT =
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
-
   function extractCodeforcesProblem() {
     const statementEl = document.querySelector('.problem-statement');
     if (!statementEl) return null;
@@ -133,32 +124,6 @@
     };
   }
 
-  function showToast(message, isError = false) {
-    const existing = document.getElementById('codev-toast-msg');
-    if (existing) existing.remove();
-
-    const toast = document.createElement('div');
-    toast.id = 'codev-toast-msg';
-    toast.className = 'codev-toast';
-    toast.style.borderColor = isError ? '#ef4444' : '#10b981';
-
-    const iconWrap = document.createElement('span');
-    iconWrap.style.color = isError ? '#f87171' : '#34d399';
-    iconWrap.style.display = 'inline-flex';
-    iconWrap.innerHTML = isError ? ICON_ALERT : ICON_BOLT;
-
-    const textSpan = document.createElement('span');
-    textSpan.textContent = message;
-
-    toast.appendChild(iconWrap);
-    toast.appendChild(textSpan);
-    document.body.appendChild(toast);
-
-    setTimeout(() => {
-      if (toast.parentNode) toast.parentNode.removeChild(toast);
-    }, 4000);
-  }
-
   function injectButton() {
     if (document.getElementById('codev-cf-export-btn')) return;
 
@@ -168,63 +133,17 @@
     const header = statementEl.querySelector('.header');
     if (!header) return;
 
-    // Option A: Clean right-aligned toolbar strip directly above the centered problem header
     const toolbar = document.createElement('div');
     toolbar.className = 'codev-cf-toolbar';
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'codev-cf-export-btn';
-    btn.className = 'codev-btn';
-    btn.innerHTML = `${ICON_BOLT}<span>Open in CodeV</span>`;
-    btn.title = 'Send full statement, math formulas, and test cases to CodeV Arena';
+    if (window.CodevSplitButton?.create) {
+      const widget = window.CodevSplitButton.create({
+        idPrefix: 'codev-cf',
+        extractProblem: () => extractCodeforcesProblem(),
+      });
+      toolbar.appendChild(widget.element);
+    }
 
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      btn.className = 'codev-btn codev-loading';
-      btn.innerHTML = `${ICON_SPINNER}<span>Sending...</span>`;
-
-      const problemData = extractCodeforcesProblem();
-      if (!problemData) {
-        btn.className = 'codev-btn codev-error';
-        btn.innerHTML = `${ICON_ALERT}<span>Parse Failed</span>`;
-        showToast('Could not extract problem statement', true);
-        setTimeout(() => {
-          btn.disabled = false;
-          btn.className = 'codev-btn';
-          btn.innerHTML = `${ICON_BOLT}<span>Open in CodeV</span>`;
-        }, 3000);
-        return;
-      }
-
-      chrome.runtime.sendMessage(
-        { action: 'SEND_PROBLEM', problem: problemData },
-        (response) => {
-          if (chrome.runtime.lastError || !response || !response.success) {
-            btn.className = 'codev-btn codev-error';
-            btn.innerHTML = `${ICON_ALERT}<span>Retry CodeV</span>`;
-            const detail = response?.error || chrome.runtime.lastError?.message || 'Check server URL in CodeV extension popup';
-            showToast(`Could not deliver to CodeV: ${detail}`, true);
-          } else if (response.openedImportPage) {
-            btn.className = 'codev-btn codev-success';
-            btn.innerHTML = `${ICON_CHECK}<span>Opening CodeV...</span>`;
-            showToast(`Opening CodeV Arena to launch "${problemData.title}"...`);
-          } else {
-            btn.className = 'codev-btn codev-success';
-            btn.innerHTML = `${ICON_CHECK}<span>Added to CodeV</span>`;
-            showToast(`Added "${problemData.title}" (${problemData.sampleCases.length} cases) to CodeV!`);
-          }
-
-          setTimeout(() => {
-            btn.disabled = false;
-            btn.className = 'codev-btn';
-            btn.innerHTML = `${ICON_BOLT}<span>Open in CodeV</span>`;
-          }, 3200);
-        }
-      );
-    });
-
-    toolbar.appendChild(btn);
     statementEl.insertBefore(toolbar, header);
   }
 
