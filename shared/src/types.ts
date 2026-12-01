@@ -99,9 +99,13 @@ export interface QueueProblemItem {
   contestId?: number;
   index?: string;
   title: string;
+  timeLimit?: string;
+  memoryLimit?: string;
   difficulty?: string;
   tags?: string[];
   description?: string;
+  inputSpecification?: string;
+  outputSpecification?: string;
   sampleCases: TestCaseItem[];
   codeSnippets?: CodeSnippet[];
   status: QueueProblemStatus;

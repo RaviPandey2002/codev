@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Code2,
   Copy,
   ExternalLink,
@@ -16,15 +17,17 @@ import { Link } from 'react-router';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { ColumnId } from '@/components/room/room.constants';
 import { Button } from '@/components/ui/button';
-import { getProblemExternalUrl, type QueueProblemItem, type RoomDTO } from '@codev/shared';
+import { getProblemExternalUrl, type QueueProblemItem, type RoomDTO, type RoomRole } from '@codev/shared';
 
 interface RoomNavbarProps {
   room: RoomDTO;
+  userRole?: RoomRole | null;
   copiedId: boolean;
   onCopyRoomLink: () => void;
   onOpenShareModal: () => void;
   isRunning: boolean;
   onRunCode: () => void;
+  testCaseCount?: number;
   isLayoutMenuOpen: boolean;
   setIsLayoutMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
   columnOrder: ColumnId[];
@@ -39,15 +42,29 @@ interface RoomNavbarProps {
   queue?: QueueProblemItem[];
   activeProblemIndex?: number;
   onSelectProblem?: (index: number) => void;
+  sessionSeconds?: number;
+  isTimerRunning?: boolean;
+}
+
+function formatNavDuration(totalSeconds: number): string {
+  const hrs = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+  if (hrs > 0) {
+    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  }
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
 export function RoomNavbar({
   room,
+  userRole,
   copiedId,
   onCopyRoomLink,
   onOpenShareModal,
   isRunning,
   onRunCode,
+  testCaseCount = 1,
   isLayoutMenuOpen,
   setIsLayoutMenuOpen,
   columnOrder,
@@ -62,7 +79,10 @@ export function RoomNavbar({
   queue,
   activeProblemIndex = 0,
   onSelectProblem,
+  sessionSeconds = 0,
+  isTimerRunning = false,
 }: RoomNavbarProps) {
+  const isStrictViewer = userRole === 'VIEWER';
   const applyPreset = (
     order: ColumnId[],
     foldContext: boolean,
@@ -116,10 +136,10 @@ export function RoomNavbar({
           <div className="hidden md:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-muted/40 border border-border/50 text-xs font-mono shrink-0">
             <button
               type="button"
-              disabled={activeProblemIndex <= 0}
+              disabled={isStrictViewer || activeProblemIndex <= 0}
               onClick={() => onSelectProblem(activeProblemIndex - 1)}
               className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-              title="Previous problem in session"
+              title={isStrictViewer ? 'Read-only viewer' : 'Previous problem in session'}
             >
               <ChevronLeft size={13} />
             </button>
@@ -128,10 +148,10 @@ export function RoomNavbar({
             </span>
             <button
               type="button"
-              disabled={activeProblemIndex >= queue.length - 1}
+              disabled={isStrictViewer || activeProblemIndex >= queue.length - 1}
               onClick={() => onSelectProblem(activeProblemIndex + 1)}
               className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
-              title="Next problem in session"
+              title={isStrictViewer ? 'Read-only viewer' : 'Next problem in session'}
             >
               <ChevronRight size={13} />
             </button>
@@ -175,19 +195,37 @@ export function RoomNavbar({
         )}
       </div>
 
-      {/* Center: Primary Run Button */}
-      <div className="flex items-center gap-1.5">
+      {/* Center: Primary Run Button + Optional Running Timer Pill */}
+      <div className="flex items-center gap-2">
+        {(isTimerRunning || sessionSeconds > 0) && (
+          <div
+            className={`hidden sm:flex items-center gap-1 px-2 h-7 rounded-md border text-[11px] font-mono tabular-nums ${
+              isTimerRunning
+                ? 'bg-amber-500/10 border-amber-500/30 text-amber-500'
+                : 'bg-muted/40 border-border/50 text-muted-foreground'
+            }`}
+            title={isTimerRunning ? 'Session timer running' : 'Session timer paused'}
+          >
+            <Clock size={11} className={isTimerRunning ? 'animate-pulse' : ''} />
+            <span>{formatNavDuration(sessionSeconds)}</span>
+          </div>
+        )}
+
         <Button
           type="button"
           size="sm"
           onClick={onRunCode}
-          disabled={isRunning}
-          className={`h-7 px-3.5 text-xs font-mono font-semibold gap-1.5 rounded-md shadow-xs transition-all cursor-pointer ${
+          disabled={isRunning || isStrictViewer}
+          className={`h-7 px-3.5 text-xs font-mono font-semibold gap-1.5 rounded-md shadow-xs transition-all cursor-pointer disabled:opacity-50 ${
             isRunning
               ? 'bg-amber-500/20 text-amber-500 border border-amber-500/40 animate-pulse'
               : 'bg-emerald-600 hover:bg-emerald-500 text-white'
           }`}
-          title="Run Code (Ctrl/Cmd + Enter)"
+          title={
+            isStrictViewer
+              ? 'View-only participants cannot trigger runs'
+              : 'Run Code (Ctrl/Cmd + Enter)'
+          }
         >
           {isRunning ? (
             <>
@@ -197,7 +235,7 @@ export function RoomNavbar({
           ) : (
             <>
               <Play size={12} className="fill-current" />
-              <span>Run</span>
+              <span>{testCaseCount > 1 ? `Run All (${testCaseCount})` : 'Run'}</span>
             </>
           )}
         </Button>

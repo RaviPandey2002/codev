@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import DOMPurify from 'dompurify';
 import {
   Bookmark,
+  BookmarkPlus,
   BookOpen,
   Check,
   CheckCircle2,
@@ -17,6 +18,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Folder,
   ListOrdered,
   Loader2,
   Maximize2,
@@ -26,20 +28,22 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SkipForward,
   SlidersHorizontal,
   Sparkles,
   Tag,
+  Timer,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { getExtensionDownloadUrl } from '@/api/extension';
 import { importProblemApi } from '@/api/problems';
-import { listWishlistsApi } from '@/api/wishlists';
+import { addWishlistItemsBulkApi, createWishlistApi, listWishlistsApi } from '@/api/wishlists';
 import { type ColumnId, DEFAULT_PROBLEM_NOTES } from '@/components/room/room.constants';
 import { SaveToWishlistButton } from '@/components/room/SaveToWishlistButton';
 import { WishlistsPanel } from '@/components/room/WishlistsPanel';
 import { getApiErrorMessage } from '@/lib/api';
-import { useExtensionInboxStore } from '@/stores/extensionInbox.store';
 import {
   getProblemExternalUrl,
   type ArenaPlatform,
@@ -92,6 +96,14 @@ interface ContextColumnProps {
   onAddProblem?: (problem: ProblemData, autoSelect?: boolean) => void;
   onRemoveProblem?: (id: string) => void;
   onUpdateStatus?: (id: string, status: QueueProblemStatus) => void;
+  onClearSolvedProblems?: () => void;
+  onClearSession?: () => void;
+  sessionSeconds?: number;
+  isTimerRunning?: boolean;
+  onToggleSessionTimer?: () => void;
+  onResetSessionTimer?: () => void;
+  wishlistSyncVersion?: number;
+  onRoomWishlistsMutated?: () => void;
   roomId?: string;
 }
 
@@ -119,58 +131,19 @@ export function ContextColumn({
   onAddProblem,
   onRemoveProblem,
   onUpdateStatus,
+  onClearSolvedProblems,
+  onClearSession,
+  sessionSeconds = 0,
+  isTimerRunning = false,
+  onToggleSessionTimer,
+  onResetSessionTimer,
+  wishlistSyncVersion = 0,
+  onRoomWishlistsMutated,
   roomId: _roomId,
 }: ContextColumnProps) {
   const isLeftEdge = colIndex === 0;
   const showFolded = isContextFolded && maximizedColumn !== 'context';
   const isCpMode = Boolean(arenaPlatform);
-
-  const pendingExtensionItems = useExtensionInboxStore((s) => s.pendingProblems);
-  const consumePendingExtensionItems = useExtensionInboxStore((s) => s.consumeItems);
-  const clearPendingExtensionItems = useExtensionInboxStore((s) => s.clearAll);
-
-  const handleImportAllFromExtensionInbox = () => {
-    if (pendingExtensionItems.length === 0 || isEffectiveReadOnly) return;
-    pendingExtensionItems.forEach((entry, idx) => {
-      onAddProblem?.(entry.problem, idx === 0);
-    });
-    void consumePendingExtensionItems(pendingExtensionItems.map((e) => e.key));
-    setActiveTab('PROBLEM');
-  };
-
-  const extensionInboxBanner =
-    !isEffectiveReadOnly && pendingExtensionItems.length > 0 ? (
-      <div className="p-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 space-y-1.5 animate-in fade-in-0 duration-150">
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-semibold text-emerald-500 dark:text-emerald-400 flex items-center gap-1">
-            <Sparkles size={11} />
-            <span>
-              {pendingExtensionItems.length}{' '}
-              {pendingExtensionItems.length === 1 ? 'question' : 'questions'} in Extension Inbox
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={() => void clearPendingExtensionItems()}
-            className="text-[10px] text-muted-foreground hover:text-destructive cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] text-muted-foreground truncate">
-            {pendingExtensionItems.map((e) => e.problem.title).join(', ')}
-          </span>
-          <button
-            type="button"
-            onClick={handleImportAllFromExtensionInbox}
-            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold shrink-0 cursor-pointer transition-colors"
-          >
-            Import All
-          </button>
-        </div>
-      </div>
-    ) : null;
 
   // Active view tab: 'PROBLEM' | 'SESSION' | 'WISHLISTS' | 'NOTES' (persisted per room in sessionStorage)
   const [activeTab, setActiveTab] = useState<'PROBLEM' | 'SESSION' | 'WISHLISTS' | 'NOTES'>(() => {
@@ -226,29 +199,161 @@ export function ContextColumn({
     refreshWishlists();
   }, [refreshWishlists]);
 
-  // Session timer state
-  const [sessionSeconds, setSessionSeconds] = useState(0);
-  const [isTimerRunning, setIsTimerRunning] = useState(false);
+  useEffect(() => {
+    if (wishlistSyncVersion > 0) {
+      void refreshWishlists();
+    }
+  }, [wishlistSyncVersion, refreshWishlists]);
+
+  // Auto-switch to PROBLEM tab when a problem first arrives (without yanking away from NOTES)
+  const prevProblemTitleRef = useRef<string | null>(problemData?.title || null);
+  useEffect(() => {
+    const nextTitle = problemData?.title || null;
+    if (nextTitle && !prevProblemTitleRef.current && activeTab !== 'NOTES') {
+      setActiveTab('PROBLEM');
+    }
+    prevProblemTitleRef.current = nextTitle;
+  }, [problemData?.title, activeTab]);
+
+  // Extension detection handshake via CODEV_PING / CODEV_PONG
+  const [extensionConnected, setExtensionConnected] = useState(false);
+  useEffect(() => {
+    const handlePong = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type === 'CODEV_PONG' || event.data?.type === 'CODEV_AUTH_TOKEN') {
+        setExtensionConnected(true);
+      }
+    };
+    window.addEventListener('message', handlePong);
+    window.postMessage({ type: 'CODEV_PING' }, window.location.origin);
+    return () => window.removeEventListener('message', handlePong);
+  }, []);
+
+  useEffect(() => {
+    const handleExtensionWishlistSync = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type === 'CODEV_WISHLIST_UPDATED') {
+        void refreshWishlists();
+      }
+    };
+    window.addEventListener('message', handleExtensionWishlistSync);
+    return () => window.removeEventListener('message', handleExtensionWishlistSync);
+  }, [refreshWishlists]);
+
+  // Session UI state
   const [sessionUrlInput, setSessionUrlInput] = useState('');
   const [isSessionImporting, setIsSessionImporting] = useState(false);
   const [sessionImportError, setSessionImportError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null;
-    if (isTimerRunning) {
-      interval = setInterval(() => {
-        setSessionSeconds((s) => s + 1);
-      }, 1000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [isTimerRunning]);
+  const [showSaveSessionMenu, setShowSaveSessionMenu] = useState(false);
+  const [newSessionWishlistName, setNewSessionWishlistName] = useState('');
+  const [shareSessionWishlist, setShareSessionWishlist] = useState(false);
+  const [savingSessionId, setSavingSessionId] = useState<string | null>(null);
+  const [saveSessionFeedback, setSaveSessionFeedback] = useState<string | null>(null);
 
   const formatSessionTime = (totalSeconds: number) => {
-    const mins = Math.floor(totalSeconds / 60);
+    const hrs = Math.floor(totalSeconds / 3600);
+    const mins = Math.floor((totalSeconds % 3600) / 60);
     const secs = totalSeconds % 60;
+    if (hrs > 0) {
+      return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  const queueToProblemPayload = (item: QueueProblemItem): ProblemData => ({
+    title: item.title,
+    platform: item.platform,
+    url:
+      getProblemExternalUrl({
+        platform: item.platform,
+        url: item.url,
+        urlOrId: item.urlOrId,
+        contestId: item.contestId,
+        index: item.index,
+        title: item.title,
+      }) || undefined,
+    contestId: item.contestId,
+    index: item.index,
+    timeLimit: item.timeLimit,
+    memoryLimit: item.memoryLimit,
+    difficulty: item.difficulty,
+    tags: item.tags,
+    description: item.description,
+    inputSpecification: item.inputSpecification,
+    outputSpecification: item.outputSpecification,
+    sampleCases: item.sampleCases.map((c) => ({
+      input: c.input,
+      output: c.output,
+    })),
+    codeSnippets: item.codeSnippets,
+  });
+
+  const handleBulkSaveSessionToWishlist = async (wishlistId: string, wishlistName: string, isRoomShared: boolean) => {
+    if (queue.length === 0 || savingSessionId) return;
+    try {
+      setSavingSessionId(wishlistId);
+      setSaveSessionFeedback(null);
+      await addWishlistItemsBulkApi(wishlistId, {
+        items: queue.map((item) => ({ problem: queueToProblemPayload(item) })),
+      });
+      await refreshWishlists();
+      if (isRoomShared) {
+        onRoomWishlistsMutated?.();
+      }
+      setSaveSessionFeedback(`Saved ${queue.length} problems to "${wishlistName}"`);
+      setShowSaveSessionMenu(false);
+      setTimeout(() => setSaveSessionFeedback(null), 2500);
+    } catch (err) {
+      setSaveSessionFeedback(getApiErrorMessage(err, 'Failed to save session to wishlist'));
+    } finally {
+      setSavingSessionId(null);
+    }
+  };
+
+  const handleCreateAndSaveSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newSessionWishlistName.trim();
+    if (!trimmed || queue.length === 0 || savingSessionId) return;
+    const createRoomShared = Boolean(_roomId && shareSessionWishlist);
+    try {
+      setSavingSessionId('__NEW__');
+      setSaveSessionFeedback(null);
+      const created = await createWishlistApi({
+        name: trimmed,
+        visibility: createRoomShared ? 'ROOM' : 'PRIVATE',
+        roomId: createRoomShared ? _roomId : undefined,
+      });
+      await addWishlistItemsBulkApi(created.id, {
+        items: queue.map((item) => ({ problem: queueToProblemPayload(item) })),
+      });
+      setNewSessionWishlistName('');
+      setShareSessionWishlist(false);
+      await refreshWishlists();
+      if (createRoomShared) {
+        onRoomWishlistsMutated?.();
+      }
+      setSaveSessionFeedback(`Saved ${queue.length} problems to "${created.name}"`);
+      setShowSaveSessionMenu(false);
+      setTimeout(() => setSaveSessionFeedback(null), 2500);
+    } catch (err) {
+      setSaveSessionFeedback(getApiErrorMessage(err, 'Failed to create wishlist'));
+    } finally {
+      setSavingSessionId(null);
+    }
+  };
+
+  const cycleStatus = (current: QueueProblemStatus): QueueProblemStatus => {
+    switch (current) {
+      case 'TODO':
+        return 'SOLVING';
+      case 'SOLVING':
+        return 'SOLVED';
+      case 'SOLVED':
+        return 'SKIPPED';
+      case 'SKIPPED':
+      default:
+        return 'TODO';
+    }
   };
 
   const handleSessionImportAdd = async (e: React.FormEvent) => {
@@ -594,8 +699,6 @@ export function ContextColumn({
       {/* ── TAB CONTENT: PROBLEM STATEMENT ─────────────────────────────── */}
       {activeTab === 'PROBLEM' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-y-auto custom-scrollbar bg-background/60 p-3 space-y-3">
-          {extensionInboxBanner}
-
           {/* URL Import Bar */}
           <form onSubmit={handleImport} className="space-y-1.5">
             <div className="flex items-center gap-1.5">
@@ -608,12 +711,12 @@ export function ContextColumn({
                 }
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
-                disabled={isImporting}
-                className="flex-1 h-7 text-xs rounded-lg bg-card border border-border/70 px-2.5 font-mono text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary"
+                disabled={isEffectiveReadOnly || isImporting}
+                className="flex-1 h-7 text-xs rounded-lg bg-card border border-border/70 px-2.5 font-mono text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary disabled:opacity-50"
               />
               <button
                 type="submit"
-                disabled={!urlInput.trim() || isImporting}
+                disabled={isEffectiveReadOnly || !urlInput.trim() || isImporting}
                 className="h-7 px-2.5 rounded-lg bg-primary text-primary-foreground font-semibold text-xs flex items-center gap-1 hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0 transition-opacity shadow-xs"
               >
                 {isImporting ? (
@@ -647,9 +750,14 @@ export function ContextColumn({
                       problem={problemData}
                       wishlists={wishlists}
                       roomId={_roomId}
-                      onWishlistsUpdated={refreshWishlists}
+                      onWishlistsUpdated={(meta) => {
+                        void refreshWishlists();
+                        if (meta?.roomSharedChanged) {
+                          onRoomWishlistsMutated?.();
+                        }
+                      }}
                     />
-                    {onProblemDataChange && (
+                    {onProblemDataChange && !isEffectiveReadOnly && (
                       <button
                         type="button"
                         onClick={() => onProblemDataChange(null)}
@@ -1081,32 +1189,29 @@ export function ContextColumn({
       {/* ── TAB CONTENT: PRACTICE SESSION & WISHLISTS ───────────────────── */}
       {activeTab === 'SESSION' && (
         <div className="flex-1 min-h-0 flex flex-col p-3 space-y-3 overflow-y-auto custom-scrollbar bg-background/40">
-          {extensionInboxBanner}
-
-          {/* 1. Session Stopwatch Timer */}
+          {/* 1. Synced Session Stopwatch Timer */}
           <div className="p-2.5 rounded-lg border border-border/70 bg-card/60 flex items-center justify-between">
             <div className="flex items-center gap-2 font-mono">
-              <Clock className="w-4 h-4 text-amber-500" />
-              <span className="text-sm font-semibold text-foreground tracking-wider">
+              <Clock className={`w-4 h-4 text-amber-500 ${isTimerRunning ? 'animate-pulse' : ''}`} />
+              <span className="text-sm font-semibold text-foreground tracking-wider tabular-nums">
                 {formatSessionTime(sessionSeconds)}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setIsTimerRunning(!isTimerRunning)}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+                disabled={isEffectiveReadOnly}
+                onClick={() => onToggleSessionTimer?.()}
+                className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-40 transition-colors cursor-pointer"
                 title={isTimerRunning ? 'Pause Session' : 'Start Session'}
               >
                 {isTimerRunning ? <Pause size={14} /> : <Play size={14} />}
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setIsTimerRunning(false);
-                  setSessionSeconds(0);
-                }}
-                className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-colors cursor-pointer"
+                disabled={isEffectiveReadOnly}
+                onClick={() => onResetSessionTimer?.()}
+                className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/80 disabled:opacity-40 transition-colors cursor-pointer"
                 title="Reset Timer"
               >
                 <RotateCcw size={14} />
@@ -1116,7 +1221,7 @@ export function ContextColumn({
 
           {/* 2. Active Session Playlist */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-muted-foreground px-0.5">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground px-0.5 flex-wrap">
               <span className="font-semibold text-foreground flex items-center gap-1.5">
                 <ListOrdered size={13} className="text-primary" />
                 <span>Active Playlist</span>
@@ -1124,10 +1229,144 @@ export function ContextColumn({
                   {queue.length}
                 </span>
               </span>
-              <span className="text-[11px]">
-                {queue.filter((q) => q.status === 'SOLVED').length} of {queue.length} solved
-              </span>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px]">
+                  {queue.filter((q) => q.status === 'SOLVED').length}/{queue.length} solved
+                </span>
+
+                {queue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveSessionMenu((v) => !v)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                      showSaveSessionMenu
+                        ? 'bg-amber-500/20 border-amber-500/40 text-amber-500'
+                        : 'bg-muted/50 border-border/60 text-muted-foreground hover:text-foreground hover:bg-muted'
+                    }`}
+                    title="Save entire session playlist into a Wishlist folder"
+                  >
+                    <BookmarkPlus size={11} />
+                    <span>Save All</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            {queue.length > 0 && !isEffectiveReadOnly && (
+              <div className="flex items-center justify-end gap-2 px-0.5">
+                {queue.some((q) => q.status === 'SOLVED') && onClearSolvedProblems && (
+                  <button
+                    type="button"
+                    onClick={onClearSolvedProblems}
+                    className="text-[10px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    Clear Solved
+                  </button>
+                )}
+                {onClearSession && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Clear all ${queue.length} problems from this session playlist?`)) {
+                        onClearSession();
+                      }
+                    }}
+                    className="text-[10px] font-medium text-muted-foreground hover:text-destructive cursor-pointer"
+                  >
+                    Clear Session
+                  </button>
+                )}
+              </div>
+            )}
+
+            {saveSessionFeedback && (
+              <p className="text-[10px] font-medium text-emerald-500 bg-emerald-500/10 border border-emerald-500/25 rounded-md px-2 py-1">
+                {saveSessionFeedback}
+              </p>
+            )}
+
+            {showSaveSessionMenu && queue.length > 0 && (
+              <div className="p-2.5 rounded-lg border border-border/80 bg-popover/95 space-y-2 shadow-sm">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <BookmarkPlus size={12} className="text-amber-500" />
+                    Save {queue.length} Problems to Wishlist
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveSessionMenu(false)}
+                    className="text-muted-foreground hover:text-foreground cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+
+                {wishlists.filter((w) => w.isOwner || w.visibility === 'ROOM').length > 0 && (
+                  <div className="max-h-32 overflow-y-auto custom-scrollbar space-y-1">
+                    {wishlists
+                      .filter((w) => w.isOwner || w.visibility === 'ROOM')
+                      .map((w) => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          disabled={Boolean(savingSessionId)}
+                          onClick={() =>
+                            void handleBulkSaveSessionToWishlist(
+                              w.id,
+                              w.name,
+                              w.visibility === 'ROOM'
+                            )
+                          }
+                          className="w-full px-2 py-1.5 rounded-md text-left text-[11px] flex items-center justify-between gap-2 hover:bg-muted/70 cursor-pointer disabled:opacity-50"
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <Folder size={11} className="text-amber-500 shrink-0" />
+                            <span className="truncate">{w.name}</span>
+                            {w.visibility === 'ROOM' && <Users size={10} className="text-sky-400 shrink-0" />}
+                          </span>
+                          {savingSessionId === w.id ? (
+                            <Loader2 size={11} className="animate-spin text-muted-foreground" />
+                          ) : (
+                            <Plus size={11} className="text-muted-foreground" />
+                          )}
+                        </button>
+                      ))}
+                  </div>
+                )}
+
+                <form onSubmit={handleCreateAndSaveSession} className="pt-1.5 border-t border-border/50 space-y-1.5">
+                  <div className="flex gap-1">
+                    <input
+                      type="text"
+                      placeholder="New wishlist name..."
+                      value={newSessionWishlistName}
+                      onChange={(e) => setNewSessionWishlistName(e.target.value)}
+                      disabled={Boolean(savingSessionId)}
+                      className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-background border border-border/70 rounded-md text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-primary"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newSessionWishlistName.trim() || Boolean(savingSessionId)}
+                      className="px-2 py-1 text-[11px] font-semibold bg-primary text-primary-foreground rounded-md hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      {savingSessionId === '__NEW__' ? <Loader2 size={11} className="animate-spin" /> : 'Save'}
+                    </button>
+                  </div>
+                  {_roomId && (
+                    <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer select-none px-0.5">
+                      <input
+                        type="checkbox"
+                        checked={shareSessionWishlist}
+                        onChange={(e) => setShareSessionWishlist(e.target.checked)}
+                        className="rounded border-border accent-primary h-3 w-3 cursor-pointer"
+                      />
+                      <span>Share new folder with room</span>
+                    </label>
+                  )}
+                </form>
+              </div>
+            )}
 
             {queue.length === 0 ? (
               <div className="py-6 text-center border border-dashed border-border/70 rounded-lg p-4 text-muted-foreground space-y-2">
@@ -1155,21 +1394,7 @@ export function ContextColumn({
                     index: item.index,
                     title: item.title,
                   });
-                  const itemAsProblemData: ProblemData = {
-                    title: item.title,
-                    platform: item.platform,
-                    url: itemExternalUrl || undefined,
-                    contestId: item.contestId,
-                    index: item.index,
-                    difficulty: item.difficulty,
-                    tags: item.tags,
-                    description: item.description,
-                    sampleCases: item.sampleCases.map((c) => ({
-                      input: c.input,
-                      output: c.output,
-                    })),
-                    codeSnippets: item.codeSnippets,
-                  };
+                  const itemAsProblemData = queueToProblemPayload(item);
                   return (
                     <div
                       key={item.id}
@@ -1209,31 +1434,52 @@ export function ContextColumn({
                             problem={itemAsProblemData}
                             wishlists={wishlists}
                             roomId={_roomId}
-                            onWishlistsUpdated={refreshWishlists}
+                            onWishlistsUpdated={(meta) => {
+                              void refreshWishlists();
+                              if (meta?.roomSharedChanged) {
+                                onRoomWishlistsMutated?.();
+                              }
+                            }}
                           />
 
-                          {/* Status toggle button */}
+                          {/* Full Status Cycle Button (TODO -> SOLVING -> SOLVED -> SKIPPED) */}
                           <button
                             type="button"
                             disabled={isEffectiveReadOnly}
                             onClick={(e) => {
                               e.stopPropagation();
                               if (isEffectiveReadOnly) return;
-                              const nextStatus = item.status === 'SOLVED' ? 'TODO' : 'SOLVED';
-                              onUpdateStatus?.(item.id, nextStatus);
+                              onUpdateStatus?.(item.id, cycleStatus(item.status));
                             }}
                             className={`px-1.5 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors disabled:opacity-50 ${
                               item.status === 'SOLVED'
                                 ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                                : 'bg-muted text-muted-foreground hover:text-foreground'
+                                : item.status === 'SOLVING'
+                                  ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                                  : item.status === 'SKIPPED'
+                                    ? 'bg-slate-500/15 text-slate-400 border border-slate-500/30'
+                                    : 'bg-muted text-muted-foreground hover:text-foreground'
                             }`}
+                            title="Click to cycle status (To-Do → Solving → Solved → Skipped)"
                           >
                             {item.status === 'SOLVED' ? (
                               <CheckCircle2 size={11} />
+                            ) : item.status === 'SOLVING' ? (
+                              <Timer size={11} />
+                            ) : item.status === 'SKIPPED' ? (
+                              <SkipForward size={11} />
                             ) : (
                               <Circle size={11} />
                             )}
-                            <span>{item.status === 'SOLVED' ? 'Solved' : 'To-Do'}</span>
+                            <span>
+                              {item.status === 'SOLVED'
+                                ? 'Solved'
+                                : item.status === 'SOLVING'
+                                  ? 'Solving'
+                                  : item.status === 'SKIPPED'
+                                    ? 'Skipped'
+                                    : 'To-Do'}
+                            </span>
                           </button>
 
                           {!isEffectiveReadOnly && (
@@ -1258,6 +1504,12 @@ export function ContextColumn({
                         </span>
                         {item.difficulty && (
                           <span className="px-1 rounded bg-muted/60">{item.difficulty}</span>
+                        )}
+                        {(item.timeSpentSeconds || 0) > 0 && (
+                          <span className="px-1 rounded bg-muted/60 font-mono tabular-nums inline-flex items-center gap-0.5">
+                            <Clock size={9} />
+                            {formatSessionTime(item.timeSpentSeconds!)}
+                          </span>
                         )}
                         {itemExternalUrl && (
                           <a
@@ -1330,12 +1582,16 @@ export function ContextColumn({
               </form>
             )}
 
-            {/* 3.2 CodeV Extension & Companion Live Status */}
+            {/* 3.2 CodeV Extension Live Detection Status */}
             <div className="p-2.5 rounded-lg border border-border/60 bg-card/40 flex items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    extensionConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500/80'
+                  }`}
+                />
                 <span className="text-[11px] font-medium text-foreground truncate">
-                  CodeV Extension
+                  {extensionConnected ? 'Extension Connected' : 'Extension Not Detected'}
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1345,15 +1601,17 @@ export function ContextColumn({
                 >
                   Guide
                 </Link>
-                <a
-                  href={getExtensionDownloadUrl()}
-                  download="codev-arena-companion.zip"
-                  className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 text-[10px] font-semibold inline-flex items-center gap-1 transition-colors"
-                  title="Download pre-configured Chrome extension ZIP"
-                >
-                  <Download size={10} />
-                  <span>Get .zip</span>
-                </a>
+                {!extensionConnected && (
+                  <a
+                    href={getExtensionDownloadUrl()}
+                    download="codev-arena-companion.zip"
+                    className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/25 text-[10px] font-semibold inline-flex items-center gap-1 transition-colors"
+                    title="Download pre-configured Chrome extension ZIP"
+                  >
+                    <Download size={10} />
+                    <span>Get .zip</span>
+                  </a>
+                )}
               </div>
             </div>
 
@@ -1382,6 +1640,7 @@ export function ContextColumn({
           isLoadingWishlists={isLoadingWishlists}
           wishlistsError={wishlistsError}
           onRefreshWishlists={refreshWishlists}
+          onRoomWishlistsMutated={onRoomWishlistsMutated}
           selectedWishlistId={selectedWishlistId}
           onSelectWishlistId={setSelectedWishlistId}
           isEffectiveReadOnly={isEffectiveReadOnly}

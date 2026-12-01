@@ -48,6 +48,7 @@ interface WishlistsPanelProps {
   isLoadingWishlists: boolean;
   wishlistsError: string | null;
   onRefreshWishlists: () => Promise<void>;
+  onRoomWishlistsMutated?: () => void;
   selectedWishlistId: string | null;
   onSelectWishlistId: (id: string | null) => void;
   isEffectiveReadOnly?: boolean;
@@ -62,6 +63,7 @@ export function WishlistsPanel({
   isLoadingWishlists,
   wishlistsError,
   onRefreshWishlists,
+  onRoomWishlistsMutated,
   selectedWishlistId,
   onSelectWishlistId,
   isEffectiveReadOnly = false,
@@ -153,9 +155,13 @@ export function WishlistsPanel({
       });
       setNewName('');
       setNewDescription('');
+      const createdWasRoomShared = newVisibility === 'ROOM';
       setNewVisibility('PRIVATE');
       setShowCreateForm(false);
       await onRefreshWishlists();
+      if (createdWasRoomShared) {
+        onRoomWishlistsMutated?.();
+      }
       onSelectWishlistId(created.id);
     } catch (err) {
       setActionError(getApiErrorMessage(err, 'Failed to create wishlist'));
@@ -181,6 +187,9 @@ export function WishlistsPanel({
         onSelectWishlistId(null);
       }
       await onRefreshWishlists();
+      if (wishlist.visibility === 'ROOM') {
+        onRoomWishlistsMutated?.();
+      }
     } catch (err) {
       setActionError(getApiErrorMessage(err, 'Failed to delete wishlist'));
     }
@@ -267,6 +276,9 @@ export function WishlistsPanel({
       });
       setAddUrlInput('');
       await Promise.all([loadFolderDetail(selectedWishlistId), onRefreshWishlists()]);
+      if (selectedDetail?.visibility === 'ROOM') {
+        onRoomWishlistsMutated?.();
+      }
     } catch (err) {
       setAddProblemError(getApiErrorMessage(err, 'Failed to add problem to folder'));
     } finally {
@@ -279,6 +291,9 @@ export function WishlistsPanel({
     try {
       await removeWishlistItemApi(selectedWishlistId, itemId);
       await Promise.all([loadFolderDetail(selectedWishlistId), onRefreshWishlists()]);
+      if (selectedDetail?.visibility === 'ROOM') {
+        onRoomWishlistsMutated?.();
+      }
     } catch (err) {
       setDetailError(getApiErrorMessage(err, 'Failed to remove problem'));
     }
@@ -292,6 +307,9 @@ export function WishlistsPanel({
       await updateWishlistApi(selectedDetail.id, { name: editName.trim() });
       setIsEditingMeta(false);
       await Promise.all([loadFolderDetail(selectedDetail.id), onRefreshWishlists()]);
+      if (selectedDetail.visibility === 'ROOM') {
+        onRoomWishlistsMutated?.();
+      }
     } catch (err) {
       setDetailError(getApiErrorMessage(err, 'Failed to rename folder'));
     } finally {
@@ -309,6 +327,7 @@ export function WishlistsPanel({
         roomId,
       });
       await Promise.all([loadFolderDetail(selectedDetail.id), onRefreshWishlists()]);
+      onRoomWishlistsMutated?.();
     } catch (err) {
       setDetailError(getApiErrorMessage(err, 'Failed to update folder visibility'));
     }

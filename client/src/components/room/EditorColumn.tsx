@@ -19,13 +19,15 @@ import {
   type CollaborativeEditorHandle,
 } from '@/components/editor/CollaborativeEditor';
 import { type ColumnId, LANGUAGE_META } from '@/components/room/room.constants';
-import type { ExecutionLanguage, RoomRole } from '@codev/shared';
+import type { CompilerProfile, ExecutionLanguage, RoomRole } from '@codev/shared';
 
 interface EditorColumnProps {
   flexOrder: number;
   isHidden: boolean;
   roomId: string;
   language: ExecutionLanguage;
+  compilerProfile?: CompilerProfile;
+  onCompilerProfileChange?: (profile: CompilerProfile) => void;
   userRole: RoomRole | null;
   isSelfViewOnly: boolean;
   onToggleSelfViewOnly: () => void;
@@ -51,6 +53,8 @@ export function EditorColumn({
   isHidden,
   roomId,
   language,
+  compilerProfile = 'default',
+  onCompilerProfileChange,
   userRole,
   isSelfViewOnly,
   onToggleSelfViewOnly,
@@ -126,6 +130,21 @@ export function EditorColumn({
             <option value="typescript" className="bg-card text-foreground">TypeScript</option>
             <option value="javascript" className="bg-card text-foreground">JavaScript</option>
           </select>
+
+          {(language === 'cpp' || language === 'c') && onCompilerProfileChange && (
+            <select
+              value={compilerProfile}
+              onChange={(e) => onCompilerProfileChange(e.target.value as CompilerProfile)}
+              disabled={userRole === 'VIEWER'}
+              className="h-6 rounded-md border border-border/50 hover:border-border/80 bg-muted/30 hover:bg-muted/60 px-1.5 text-[11px] font-mono text-muted-foreground hover:text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60 cursor-pointer transition-colors"
+              title="Compiler flags profile for C/C++"
+            >
+              <option value="default" className="bg-card text-foreground">-O2 (Standard)</option>
+              <option value="debug" className="bg-card text-foreground">Debug (ASan+UBSan)</option>
+              <option value="o3" className="bg-card text-foreground">-O3 (Fast)</option>
+              <option value="cpp17" className="bg-card text-foreground">C++17 (-O2)</option>
+            </select>
+          )}
 
           <div className="h-3 w-[1px] bg-border/60" />
 

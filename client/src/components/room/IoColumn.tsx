@@ -185,6 +185,7 @@ interface IoColumnProps {
   expectedOutput?: string;
   onExpectedOutputChange?: (val: string) => void;
   isEffectiveReadOnly: boolean;
+  canRun?: boolean;
   arenaPlatform?: ArenaPlatform | null;
   testCases?: TestCaseItem[];
   activeCaseIndex?: number;
@@ -219,6 +220,7 @@ export function IoColumn({
   expectedOutput: propExpectedOutput,
   onExpectedOutputChange,
   isEffectiveReadOnly,
+  canRun = true,
   arenaPlatform,
   testCases,
   activeCaseIndex = 0,
@@ -575,9 +577,9 @@ export function IoColumn({
               <button
                 type="button"
                 onClick={handleTriggerRun}
-                disabled={isRunning}
+                disabled={isRunning || !canRun}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 active:scale-98 transition-all cursor-pointer shadow-xs disabled:opacity-50"
-                title="Run all test cases (Ctrl+Enter)"
+                title={canRun ? 'Run all test cases (Ctrl+Enter)' : 'View-only participants cannot trigger runs'}
               >
                 {isRunning ? (
                   <Loader2 size={11} className="animate-spin text-emerald-400" />
@@ -1032,9 +1034,9 @@ export function IoColumn({
               <button
                 type="button"
                 onClick={handleTriggerRun}
-                disabled={isRunning}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-mono font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition-colors cursor-pointer shrink-0 ml-auto"
-                title="Run test cases (Ctrl+Enter)"
+                disabled={isRunning || !canRun}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-mono font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 transition-colors cursor-pointer shrink-0 ml-auto disabled:opacity-50"
+                title={canRun ? 'Run test cases (Ctrl+Enter)' : 'View-only participants cannot trigger runs'}
               >
                 {isRunning ? (
                   <Loader2 size={11} className="animate-spin" />
@@ -1188,7 +1190,7 @@ export function IoColumn({
 
             <div className="flex items-center gap-1 shrink-0">
               {activeCaseResult && activeActualOutput && <CopyButton text={activeActualOutput} />}
-              {activeCaseResult && (
+              {activeCaseResult && canRun && (
                 <button
                   type="button"
                   onClick={onClearOutput}
@@ -1288,7 +1290,7 @@ export function IoColumn({
                 text={[executionResult.stdout, executionResult.stderr].filter(Boolean).join('\n')}
               />
             )}
-            {executionResult && (
+            {executionResult && canRun && (
               <button
                 type="button"
                 onClick={onClearOutput}

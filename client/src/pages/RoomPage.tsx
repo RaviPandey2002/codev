@@ -100,6 +100,8 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
   const {
     language,
     setLanguage,
+    compilerProfile,
+    handleCompilerProfileChange,
     stdin,
     expectedOutput,
     testCases,
@@ -113,6 +115,14 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
     handleAddToQueue,
     handleRemoveFromQueue,
     handleUpdateProblemStatus,
+    handleClearSolvedFromQueue,
+    handleClearSession,
+    sessionSeconds,
+    isTimerRunning,
+    handleToggleSessionTimer,
+    handleResetSessionTimer,
+    wishlistSyncVersion,
+    notifyRoomWishlistsChanged,
     isRunning,
     runningBy,
     executionResult,
@@ -139,11 +149,20 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
     handleRunAllCases,
   } = useRoomWorkspace({
     username: user?.username,
+    userRole,
+    isSelfViewOnly,
     isEffectiveReadOnly,
     isIoFolded,
     toggleIoFold,
     arenaPlatform: room?.sourceType === 'COMPILER' ? (room?.arenaPlatform || 'CODEFORCES') : null,
   });
+
+  const handleRunCurrent = useCallback(() => {
+    if (testCases.length > 1) {
+      return handleRunAllCases();
+    }
+    return handleRunCode();
+  }, [testCases.length, handleRunAllCases, handleRunCode]);
 
   const activeProblem = problemQueue[activeProblemIndex] || problemData;
   const effectivePlatform: ArenaPlatform | null =
@@ -181,29 +200,69 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
     };
   }, [roomId, setLanguage]);
 
-  const enrichLeetCodeSnippetsIfNeeded = useCallback(
+  const enrichChainRef = useRef<Promise<void>>(Promise.resolve());
+
+  const enrichProblemIfNeeded = useCallback(
     async (prob: ProblemData, autoSelect: boolean) => {
-      if (
-        prob.platform !== 'LEETCODE' ||
-        (prob.codeSnippets && prob.codeSnippets.length > 0) ||
-        !prob.url
-      ) {
+      const hasPlaceholderDesc =
+        !prob.description ||
+        prob.description.startsWith('Imported from curated wishlist:') ||
+        prob.description.startsWith('Cloned from curated wishlist');
+      const needsLcSnippets =
+        prob.platform === 'LEETCODE' && (!prob.codeSnippets || prob.codeSnippets.length === 0);
+      const needsCfLimits = prob.platform === 'CODEFORCES' && !prob.timeLimit;
+
+      if (!hasPlaceholderDesc && !needsLcSnippets && !needsCfLimits) {
         return;
       }
-      try {
-        const enriched = await importProblemApi({
-          urlOrId: prob.url,
-          platform: 'LEETCODE',
+
+      const targetUrlOrId =
+        prob.url ||
+        (prob.contestId && prob.index ? `${prob.contestId}/${prob.index}` : prob.title);
+      if (!targetUrlOrId) return;
+
+      enrichChainRef.current = enrichChainRef.current
+        .then(async () => {
+          const enriched = await importProblemApi({
+            urlOrId: targetUrlOrId,
+            platform: prob.platform,
+          });
+          handleAddToQueue(
+            {
+              ...prob,
+              url: prob.url || enriched.url,
+              contestId: prob.contestId ?? enriched.contestId,
+              index: prob.index ?? enriched.index,
+              timeLimit: enriched.timeLimit || prob.timeLimit,
+              memoryLimit: enriched.memoryLimit || prob.memoryLimit,
+              difficulty: enriched.difficulty || prob.difficulty,
+              tags: enriched.tags?.length ? enriched.tags : prob.tags,
+              description: enriched.description || prob.description,
+              inputSpecification: enriched.inputSpecification || prob.inputSpecification,
+              outputSpecification: enriched.outputSpecification || prob.outputSpecification,
+              sampleCases: enriched.sampleCases?.length ? enriched.sampleCases : prob.sampleCases,
+              codeSnippets: enriched.codeSnippets?.length ? enriched.codeSnippets : prob.codeSnippets,
+            },
+            autoSelect
+          );
+        })
+        .catch(() => {
+          // Keep existing lightweight problem data on transient failure
         });
-        if (enriched?.codeSnippets && enriched.codeSnippets.length > 0) {
-          handleAddToQueue({ ...prob, codeSnippets: enriched.codeSnippets }, autoSelect);
-        }
-      } catch {
-        // Keep existing problem without snippets
-      }
+
+      await enrichChainRef.current;
     },
     [handleAddToQueue]
   );
+
+  // Keep browser tab title synced to active Room name (shown in Chrome tabs & extension sessions)
+  useEffect(() => {
+    const defaultTitle = 'CodeV — Real-Time Collaborative Code Editor';
+    document.title = room?.name ? `${room.name} - CodeV` : defaultTitle;
+    return () => {
+      document.title = defaultTitle;
+    };
+  }, [room?.name]);
 
   // Listen for externally imported problems (Bookmarklet, extension, or deep link)
   useEffect(() => {
@@ -221,7 +280,7 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
             title: problem.title,
             count: problem.sampleCases?.length || 0,
           });
-          void enrichLeetCodeSnippetsIfNeeded(problem, true);
+          void enrichProblemIfNeeded(problem, true);
         }
         window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
@@ -234,12 +293,16 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
       if (e.data?.type === 'CODEV_ADD_PROBLEM' && e.data.problem) {
         if (isEffectiveReadOnly) return;
         const prob = e.data.problem as ProblemData;
-        handleAddToQueue(prob, true);
+        const shouldAutoSelect = room?.sourceType === 'COMPILER' || problemQueue.length > 0;
+        handleAddToQueue(prob, shouldAutoSelect);
         showImportToast({
           title: prob.title,
           count: prob.sampleCases?.length || 0,
+          subtitle: shouldAutoSelect
+            ? undefined
+            : 'Added to Session Playlist (click in Session to load)',
         });
-        void enrichLeetCodeSnippetsIfNeeded(prob, true);
+        void enrichProblemIfNeeded(prob, shouldAutoSelect);
       }
     };
     window.addEventListener('message', handleMessage);
@@ -248,18 +311,19 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
       window.removeEventListener('hashchange', processHash);
       window.removeEventListener('message', handleMessage);
     };
-  }, [handleAddToQueue, isEffectiveReadOnly, showImportToast, enrichLeetCodeSnippetsIfNeeded]);
+  }, [handleAddToQueue, isEffectiveReadOnly, showImportToast, enrichProblemIfNeeded, room?.sourceType, problemQueue.length]);
 
   // Listen for Competitive Companion & Chrome Extension problems scoped to this room
   useEffect(() => {
     let lastChecked = Date.now();
     const interval = setInterval(async () => {
-      if (isEffectiveReadOnly) return;
+      if (isEffectiveReadOnly || (typeof document !== 'undefined' && document.hidden)) return;
       try {
         const latest = await getLatestCompanionProblemApi(lastChecked, roomId);
         if (latest && latest.problem) {
           lastChecked = latest.timestamp;
-          handleAddToQueue(latest.problem, true);
+          const shouldAutoSelect = room?.sourceType === 'COMPILER' || problemQueue.length > 0;
+          handleAddToQueue(latest.problem, shouldAutoSelect);
           showImportToast({
             title: `[Companion] ${latest.problem.title}`,
             count: latest.problem.sampleCases?.length || 0,
@@ -271,7 +335,7 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
     }, 2000);
 
     return () => clearInterval(interval);
-  }, [handleAddToQueue, roomId, isEffectiveReadOnly, showImportToast]);
+  }, [handleAddToQueue, roomId, isEffectiveReadOnly, showImportToast, room?.sourceType, problemQueue.length]);
 
   // Handle problem(s) forwarded from /import launcher or Dashboard Wishlist launcher
   useEffect(() => {
@@ -319,8 +383,12 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
       probs.forEach((prob, idx) => {
         const shouldSelect = idx === 0;
         handleAddToQueue(prob, shouldSelect);
-        void enrichLeetCodeSnippetsIfNeeded(prob, shouldSelect);
       });
+      void (async () => {
+        for (let idx = 0; idx < probs.length; idx++) {
+          await enrichProblemIfNeeded(probs[idx], idx === 0);
+        }
+      })();
       showImportToast({
         title: probs.length === 1 ? probs[0].title : label || 'Wishlist Folder',
         count: probs.length === 1 ? probs[0].sampleCases?.length || 0 : probs.length,
@@ -382,7 +450,7 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
     location.state,
     handleAddToQueue,
     showImportToast,
-    enrichLeetCodeSnippetsIfNeeded,
+    enrichProblemIfNeeded,
   ]);
 
   const copyRoomLink = () => {
@@ -489,11 +557,13 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
 
       <RoomNavbar
         room={room}
+        userRole={userRole}
         copiedId={copiedId}
         onCopyRoomLink={copyRoomLink}
         onOpenShareModal={() => setIsShareModalOpen(true)}
         isRunning={isRunning}
-        onRunCode={handleRunCode}
+        onRunCode={handleRunCurrent}
+        testCaseCount={testCases.length}
         isLayoutMenuOpen={isLayoutMenuOpen}
         setIsLayoutMenuOpen={setIsLayoutMenuOpen}
         columnOrder={columnOrder}
@@ -508,6 +578,8 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
         queue={problemQueue}
         activeProblemIndex={activeProblemIndex}
         onSelectProblem={handleSelectQueueProblem}
+        sessionSeconds={sessionSeconds}
+        isTimerRunning={isTimerRunning}
       />
 
       {room && (
@@ -551,9 +623,20 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
             queue={problemQueue}
             activeProblemIndex={activeProblemIndex}
             onSelectProblem={handleSelectQueueProblem}
-            onAddProblem={handleAddToQueue}
+            onAddProblem={(problem, autoSelect) => {
+              handleAddToQueue(problem, autoSelect);
+              void enrichProblemIfNeeded(problem, Boolean(autoSelect));
+            }}
             onRemoveProblem={handleRemoveFromQueue}
             onUpdateStatus={handleUpdateProblemStatus}
+            onClearSolvedProblems={handleClearSolvedFromQueue}
+            onClearSession={handleClearSession}
+            sessionSeconds={sessionSeconds}
+            isTimerRunning={isTimerRunning}
+            onToggleSessionTimer={handleToggleSessionTimer}
+            onResetSessionTimer={handleResetSessionTimer}
+            wishlistSyncVersion={wishlistSyncVersion}
+            onRoomWishlistsMutated={notifyRoomWishlistsChanged}
             roomId={roomId || room.id}
           />
 
@@ -562,6 +645,8 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
             isHidden={maximizedColumn !== null && maximizedColumn !== 'editor'}
             roomId={room.id}
             language={language}
+            compilerProfile={compilerProfile}
+            onCompilerProfileChange={handleCompilerProfileChange}
             userRole={userRole}
             isSelfViewOnly={isSelfViewOnly}
             onToggleSelfViewOnly={() => setIsSelfViewOnly((v) => !v)}
@@ -581,7 +666,7 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
             onPeerCountChange={setPeerCount}
             onSyncChange={handleSyncChange}
             onDocReady={handleDocReady}
-            onRunCode={handleRunCode}
+            onRunCode={handleRunCurrent}
           />
 
           <IoColumn
@@ -605,6 +690,7 @@ function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
             expectedOutput={expectedOutput}
             onExpectedOutputChange={handleExpectedOutputChange}
             isEffectiveReadOnly={isEffectiveReadOnly}
+            canRun={userRole !== 'VIEWER'}
             arenaPlatform={effectivePlatform}
             testCases={testCases}
             activeCaseIndex={activeCaseIndex}

@@ -16,7 +16,7 @@ interface SaveToWishlistButtonProps {
   problem: ProblemData;
   wishlists: WishlistDTO[];
   roomId?: string;
-  onWishlistsUpdated: () => Promise<void> | void;
+  onWishlistsUpdated: (meta?: { roomSharedChanged?: boolean }) => Promise<void> | void;
   compact?: boolean;
 }
 
@@ -30,6 +30,7 @@ export function SaveToWishlistButton({
   const [isOpen, setIsOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
+  const [shareNewWithRoom, setShareNewWithRoom] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -87,7 +88,7 @@ export function SaveToWishlistButton({
       } else {
         await addWishlistItemApi(wishlist.id, { problem });
       }
-      await onWishlistsUpdated();
+      await onWishlistsUpdated({ roomSharedChanged: wishlist.visibility === 'ROOM' });
     } catch (err) {
       setErrorMsg(getApiErrorMessage(err, 'Failed to update wishlist'));
     } finally {
@@ -101,17 +102,19 @@ export function SaveToWishlistButton({
     const trimmed = newFolderName.trim();
     if (!trimmed || isCreating) return;
 
+    const createRoomShared = Boolean(roomId && shareNewWithRoom);
     try {
       setIsCreating(true);
       setErrorMsg(null);
       const created = await createWishlistApi({
         name: trimmed,
-        visibility: 'PRIVATE',
-        roomId,
+        visibility: createRoomShared ? 'ROOM' : 'PRIVATE',
+        roomId: createRoomShared ? roomId : undefined,
       });
       await addWishlistItemApi(created.id, { problem });
       setNewFolderName('');
-      await onWishlistsUpdated();
+      setShareNewWithRoom(false);
+      await onWishlistsUpdated({ roomSharedChanged: createRoomShared });
     } catch (err) {
       setErrorMsg(getApiErrorMessage(err, 'Could not create folder'));
     } finally {
@@ -225,23 +228,36 @@ export function SaveToWishlistButton({
             <p className="text-[10px] text-destructive font-mono px-1">{errorMsg}</p>
           )}
 
-          <form onSubmit={handleCreateAndSave} className="pt-1.5 border-t border-border/50 flex gap-1">
-            <input
-              type="text"
-              placeholder="New folder name..."
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              disabled={isCreating}
-              className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-background border border-border/70 rounded-md text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-primary"
-            />
-            <button
-              type="submit"
-              disabled={!newFolderName.trim() || isCreating}
-              className="px-2 py-1 text-[11px] font-semibold bg-primary text-primary-foreground rounded-md hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
-              title="Create folder & save problem"
-            >
-              {isCreating ? <Loader2 size={11} className="animate-spin" /> : 'Add'}
-            </button>
+          <form onSubmit={handleCreateAndSave} className="pt-1.5 border-t border-border/50 space-y-1.5">
+            <div className="flex gap-1">
+              <input
+                type="text"
+                placeholder="New folder name..."
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                disabled={isCreating}
+                className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-background border border-border/70 rounded-md text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <button
+                type="submit"
+                disabled={!newFolderName.trim() || isCreating}
+                className="px-2 py-1 text-[11px] font-semibold bg-primary text-primary-foreground rounded-md hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0"
+                title="Create folder & save problem"
+              >
+                {isCreating ? <Loader2 size={11} className="animate-spin" /> : 'Add'}
+              </button>
+            </div>
+            {roomId && (
+              <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground hover:text-foreground cursor-pointer select-none px-0.5">
+                <input
+                  type="checkbox"
+                  checked={shareNewWithRoom}
+                  onChange={(e) => setShareNewWithRoom(e.target.checked)}
+                  className="rounded border-border accent-primary h-3 w-3 cursor-pointer"
+                />
+                <span>Share new folder with room</span>
+              </label>
+            )}
           </form>
         </div>
       )}
