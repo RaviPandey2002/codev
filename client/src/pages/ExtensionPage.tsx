@@ -156,7 +156,7 @@ export default function ExtensionPage() {
         <section className="space-y-4">
           <h2 className="text-base font-bold tracking-tight">Install in 30 Seconds</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="rounded-xl border border-border/70 bg-card/50 p-5 space-y-2">
+            <div className="rounded-xl border border-border/70 bg-card/50 p-5 flex flex-col justify-start h-full gap-2">
               <div className="flex items-center justify-between">
                 <span className="h-6 w-6 rounded-full bg-primary/15 text-primary font-mono text-xs font-bold flex items-center justify-center">
                   1
@@ -169,7 +169,7 @@ export default function ExtensionPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-border/70 bg-card/50 p-5 space-y-2">
+            <div className="rounded-xl border border-border/70 bg-card/50 p-5 flex flex-col justify-start h-full gap-2">
               <div className="flex items-center justify-between">
                 <span className="h-6 w-6 rounded-full bg-primary/15 text-primary font-mono text-xs font-bold flex items-center justify-center">
                   2
@@ -182,7 +182,7 @@ export default function ExtensionPage() {
               </p>
             </div>
 
-            <div className="rounded-xl border border-border/70 bg-card/50 p-5 space-y-2">
+            <div className="rounded-xl border border-border/70 bg-card/50 p-5 flex flex-col justify-start h-full gap-2">
               <div className="flex items-center justify-between">
                 <span className="h-6 w-6 rounded-full bg-primary/15 text-primary font-mono text-xs font-bold flex items-center justify-center">
                   3

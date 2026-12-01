@@ -58,6 +58,8 @@ interface DashboardWishlistsSectionProps {
   wishlistsError: string | null;
   onRefreshWishlists: () => Promise<void>;
   workspaces: RoomDTO[];
+  selectedWishlistId?: string | null;
+  onSelectWishlistId?: (id: string | null, opts?: { replace?: boolean }) => void;
 }
 
 export function DashboardWishlistsSection({
@@ -66,8 +68,22 @@ export function DashboardWishlistsSection({
   wishlistsError,
   onRefreshWishlists,
   workspaces,
+  selectedWishlistId: controlledWishlistId,
+  onSelectWishlistId,
 }: DashboardWishlistsSectionProps) {
-  const [selectedWishlistId, setSelectedWishlistId] = useState<string | null>(null);
+  const [internalWishlistId, setInternalWishlistId] = useState<string | null>(null);
+  const selectedWishlistId =
+    controlledWishlistId !== undefined ? controlledWishlistId : internalWishlistId;
+  const setSelectedWishlistId = useCallback(
+    (id: string | null, opts?: { replace?: boolean }) => {
+      if (onSelectWishlistId) {
+        onSelectWishlistId(id, opts);
+      } else {
+        setInternalWishlistId(id);
+      }
+    },
+    [onSelectWishlistId]
+  );
   const [selectedDetail, setSelectedDetail] = useState<WishlistWithItemsDTO | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -167,7 +183,7 @@ export function DashboardWishlistsSection({
       setActionError(null);
       await deleteWishlistApi(wishlist.id);
       if (selectedWishlistId === wishlist.id) {
-        setSelectedWishlistId(null);
+        setSelectedWishlistId(null, { replace: true });
       }
       await onRefreshWishlists();
     } catch (err) {
@@ -376,7 +392,24 @@ export function DashboardWishlistsSection({
           {isLoadingDetail && !selectedDetail ? (
             <div className="rounded-xl border border-border/60 p-12 text-center space-y-3 bg-card/20">
               <Loader2 size={24} className="animate-spin text-primary mx-auto" />
-              <p className="text-xs text-muted-foreground font-mono">Loading saved problems...</p>
+              <p className="text-xs text-muted-foreground">Loading saved problems...</p>
+            </div>
+          ) : detailError && !selectedDetail ? (
+            <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-8 text-center space-y-3">
+              <p className="text-sm font-semibold text-destructive">{detailError}</p>
+              <p className="text-xs text-muted-foreground">
+                This wishlist folder may have been deleted or you no longer have access.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedWishlistId(null, { replace: true })}
+                className="text-xs gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft size={13} />
+                <span>Back to All Folders</span>
+              </Button>
             </div>
           ) : selectedDetail ? (
             <>
@@ -435,7 +468,7 @@ export function DashboardWishlistsSection({
                         <h2 className="text-lg font-bold text-foreground truncate">
                           {selectedDetail.name}
                         </h2>
-                        <span className="px-2 py-0.5 rounded-full bg-muted text-[11px] font-mono text-muted-foreground shrink-0">
+                        <span className="px-2 py-0.5 rounded-full bg-muted text-[11px] font-medium tabular-nums text-muted-foreground shrink-0">
                           {selectedDetail.items.length} items
                         </span>
                         {selectedDetail.isOwner && (
@@ -466,7 +499,7 @@ export function DashboardWishlistsSection({
                       )}
                     </div>
 
-                    <span className="self-start sm:self-auto px-2 py-0.5 rounded-full text-[10px] font-mono border bg-muted/50 border-border/60 text-muted-foreground inline-flex items-center gap-1 shrink-0">
+                    <span className="self-start sm:self-auto px-2 py-0.5 rounded-full text-[10px] font-medium border bg-muted/50 border-border/60 text-muted-foreground inline-flex items-center gap-1 shrink-0">
                       {selectedDetail.visibility === 'ROOM' ? (
                         <>
                           <Users size={10} />
@@ -483,7 +516,7 @@ export function DashboardWishlistsSection({
                 )}
 
                 {detailError && (
-                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2 font-mono">
+                  <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2">
                     {detailError}
                   </p>
                 )}
@@ -525,14 +558,14 @@ export function DashboardWishlistsSection({
                         placeholder="Filter in folder..."
                         value={itemSearch}
                         onChange={(e) => setItemSearch(e.target.value)}
-                        className="pl-8 h-9 text-xs font-mono"
+                        className="pl-8 h-9 text-xs"
                       />
                     </div>
                   )}
                 </div>
 
                 {addProblemError && (
-                  <p className="text-xs text-destructive font-mono">{addProblemError}</p>
+                  <p className="text-xs text-destructive">{addProblemError}</p>
                 )}
               </div>
 
@@ -557,14 +590,14 @@ export function DashboardWishlistsSection({
                     return (
                       <div
                         key={item.id}
-                        className="group rounded-xl border border-border/70 bg-card/60 p-4 flex items-start justify-between gap-3 hover:border-primary/40 transition-colors"
+                        className="group rounded-xl border border-border/70 bg-card/60 p-4 flex items-center justify-between gap-3 h-full hover:border-primary/40 transition-colors"
                       >
                         <div className="min-w-0 space-y-1.5">
                           <h4 className="text-sm font-semibold text-foreground truncate">
                             {item.problem.title}
                           </h4>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                            <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-bold">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary font-mono font-bold">
                               {item.problem.platform}
                             </span>
                             {item.problem.difficulty && (
@@ -577,7 +610,7 @@ export function DashboardWishlistsSection({
                               </span>
                             )}
                             {item.problem.sampleCases && item.problem.sampleCases.length > 0 && (
-                              <span className="text-muted-foreground">
+                              <span className="text-muted-foreground tabular-nums">
                                 {item.problem.sampleCases.length} cases
                               </span>
                             )}
@@ -654,7 +687,7 @@ export function DashboardWishlistsSection({
                       placeholder="Filter folders..."
                       value={folderSearch}
                       onChange={(e) => setFolderSearch(e.target.value)}
-                      className="pl-8 h-8 text-xs font-mono"
+                      className="pl-8 h-8 text-xs"
                     />
                   </div>
                 )}
@@ -734,7 +767,7 @@ export function DashboardWishlistsSection({
             {isLoadingWishlists && wishlists.length === 0 ? (
               <div className="rounded-xl border border-border/60 p-12 text-center space-y-3 bg-card/20">
                 <Loader2 size={24} className="animate-spin text-primary mx-auto" />
-                <p className="text-xs text-muted-foreground font-mono">Loading wishlist folders...</p>
+                <p className="text-xs text-muted-foreground">Loading wishlist folders...</p>
               </div>
             ) : filteredFolders.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border/80 p-8 sm:p-10 text-center space-y-2.5 bg-card/20">
@@ -756,9 +789,9 @@ export function DashboardWishlistsSection({
                   <div
                     key={w.id}
                     onClick={() => setSelectedWishlistId(w.id)}
-                    className="rounded-xl border border-border/70 bg-card/60 backdrop-blur-xs p-4 sm:p-5 space-y-3.5 hover:border-primary/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 group cursor-pointer flex flex-col justify-between"
+                    className="rounded-xl border border-border/70 bg-card/60 backdrop-blur-xs p-4 sm:p-5 flex flex-col justify-between h-full gap-4 hover:border-primary/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 group cursor-pointer"
                   >
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <Folder size={16} className="text-amber-500 shrink-0" />
@@ -769,7 +802,7 @@ export function DashboardWishlistsSection({
 
                         <div className="flex items-center gap-1 shrink-0">
                           {w.visibility === 'ROOM' && (
-                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-500 dark:text-sky-400 text-[10px] font-mono inline-flex items-center gap-1">
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-500 dark:text-sky-400 text-[10px] font-medium inline-flex items-center gap-1">
                               <Users size={10} />
                               <span>Room</span>
                             </span>
@@ -794,9 +827,9 @@ export function DashboardWishlistsSection({
                       )}
                     </div>
 
-                    <div className="space-y-3 pt-2 border-t border-border/40">
-                      <div className="flex items-center justify-between text-xs text-muted-foreground font-mono">
-                        <span className="px-1.5 py-0.5 rounded bg-muted text-[10px] font-semibold text-foreground">
+                    <div className="space-y-2.5 pt-2.5 border-t border-border/40">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                        <span className="px-1.5 py-0.5 rounded bg-muted text-[10px] font-medium text-foreground">
                           {w.itemCount} {w.itemCount === 1 ? 'problem' : 'problems'}
                         </span>
                         <span className="inline-flex items-center gap-1 text-[11px]">
@@ -806,7 +839,7 @@ export function DashboardWishlistsSection({
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono text-muted-foreground group-hover:text-primary transition-colors inline-flex items-center gap-1">
+                        <span className="text-xs font-medium text-muted-foreground group-hover:text-primary transition-colors inline-flex items-center gap-1">
                           <span>Manage</span>
                           <ArrowRight size={12} />
                         </span>
@@ -845,7 +878,7 @@ export function DashboardWishlistsSection({
                 <Sparkles size={14} className="text-amber-400" />
                 <span>Curated Starter Collections</span>
               </h3>
-              <span className="text-[11px] font-mono text-muted-foreground">
+              <span className="text-[11px] text-muted-foreground">
                 Clone to edit or launch immediately
               </span>
             </div>
@@ -854,27 +887,27 @@ export function DashboardWishlistsSection({
               {CURATED_WISHLISTS.map((curated) => (
                 <div
                   key={curated.id}
-                  className="rounded-xl border border-border/70 bg-card/45 p-4 space-y-3 flex flex-col justify-between"
+                  className="rounded-xl border border-border/70 bg-card/45 p-4 flex flex-col justify-between h-full gap-4"
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <h4 className="text-sm font-semibold text-foreground">{curated.title}</h4>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                      <span className="text-[10px] font-medium tabular-nums px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
                         {curated.problems.length} problems
                       </span>
                     </div>
-                    <p className="text-xs text-muted-foreground">{curated.description}</p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">{curated.description}</p>
                     <div className="flex flex-wrap gap-1 pt-1">
                       {curated.problems.slice(0, 3).map((p) => (
                         <span
                           key={p.urlOrId}
-                          className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border/60 bg-background/60 text-muted-foreground truncate max-w-[170px]"
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-border/60 bg-background/60 text-muted-foreground truncate max-w-[170px]"
                         >
                           {p.title}
                         </span>
                       ))}
                       {curated.problems.length > 3 && (
-                        <span className="text-[10px] font-mono text-muted-foreground px-1 py-0.5">
+                        <span className="text-[10px] tabular-nums text-muted-foreground px-1 py-0.5">
                           +{curated.problems.length - 3} more
                         </span>
                       )}

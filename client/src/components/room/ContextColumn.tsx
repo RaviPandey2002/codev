@@ -39,6 +39,7 @@ import { type ColumnId, DEFAULT_PROBLEM_NOTES } from '@/components/room/room.con
 import { SaveToWishlistButton } from '@/components/room/SaveToWishlistButton';
 import { WishlistsPanel } from '@/components/room/WishlistsPanel';
 import { getApiErrorMessage } from '@/lib/api';
+import { useExtensionInboxStore } from '@/stores/extensionInbox.store';
 import {
   getProblemExternalUrl,
   type ArenaPlatform,
@@ -124,10 +125,82 @@ export function ContextColumn({
   const showFolded = isContextFolded && maximizedColumn !== 'context';
   const isCpMode = Boolean(arenaPlatform);
 
-  // Active view tab: 'PROBLEM' | 'SESSION' | 'WISHLISTS' | 'NOTES'
-  const [activeTab, setActiveTab] = useState<'PROBLEM' | 'SESSION' | 'WISHLISTS' | 'NOTES'>(
-    isCpMode ? 'PROBLEM' : 'NOTES'
-  );
+  const pendingExtensionItems = useExtensionInboxStore((s) => s.pendingProblems);
+  const consumePendingExtensionItems = useExtensionInboxStore((s) => s.consumeItems);
+  const clearPendingExtensionItems = useExtensionInboxStore((s) => s.clearAll);
+
+  const handleImportAllFromExtensionInbox = () => {
+    if (pendingExtensionItems.length === 0 || isEffectiveReadOnly) return;
+    pendingExtensionItems.forEach((entry, idx) => {
+      onAddProblem?.(entry.problem, idx === 0);
+    });
+    void consumePendingExtensionItems(pendingExtensionItems.map((e) => e.key));
+    setActiveTab('PROBLEM');
+  };
+
+  const extensionInboxBanner =
+    !isEffectiveReadOnly && pendingExtensionItems.length > 0 ? (
+      <div className="p-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 space-y-1.5 animate-in fade-in-0 duration-150">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-semibold text-emerald-500 dark:text-emerald-400 flex items-center gap-1">
+            <Sparkles size={11} />
+            <span>
+              {pendingExtensionItems.length}{' '}
+              {pendingExtensionItems.length === 1 ? 'question' : 'questions'} in Extension Inbox
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void clearPendingExtensionItems()}
+            className="text-[10px] text-muted-foreground hover:text-destructive cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] text-muted-foreground truncate">
+            {pendingExtensionItems.map((e) => e.problem.title).join(', ')}
+          </span>
+          <button
+            type="button"
+            onClick={handleImportAllFromExtensionInbox}
+            className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold shrink-0 cursor-pointer transition-colors"
+          >
+            Import All
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  // Active view tab: 'PROBLEM' | 'SESSION' | 'WISHLISTS' | 'NOTES' (persisted per room in sessionStorage)
+  const [activeTab, setActiveTab] = useState<'PROBLEM' | 'SESSION' | 'WISHLISTS' | 'NOTES'>(() => {
+    const fallback = isCpMode ? 'PROBLEM' : 'NOTES';
+    if (!_roomId) return fallback;
+    try {
+      const saved = sessionStorage.getItem(`codev_room_tab_${_roomId}`);
+      if (
+        saved === 'PROBLEM' ||
+        saved === 'SESSION' ||
+        saved === 'WISHLISTS' ||
+        saved === 'NOTES'
+      ) {
+        if (!isCpMode && saved !== 'NOTES') return 'NOTES';
+        return saved;
+      }
+    } catch {
+      // Ignore storage access restrictions
+    }
+    return fallback;
+  });
+
+  useEffect(() => {
+    if (!_roomId) return;
+    try {
+      sessionStorage.setItem(`codev_room_tab_${_roomId}`, activeTab);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [_roomId, activeTab]);
 
   // Persistent database-backed wishlists state (synced between Problem, Session, and Wishlists tabs)
   const [wishlists, setWishlists] = useState<WishlistDTO[]>([]);
@@ -521,6 +594,8 @@ export function ContextColumn({
       {/* ── TAB CONTENT: PROBLEM STATEMENT ─────────────────────────────── */}
       {activeTab === 'PROBLEM' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-y-auto custom-scrollbar bg-background/60 p-3 space-y-3">
+          {extensionInboxBanner}
+
           {/* URL Import Bar */}
           <form onSubmit={handleImport} className="space-y-1.5">
             <div className="flex items-center gap-1.5">
@@ -807,16 +882,23 @@ export function ContextColumn({
 
                   <div
                     style={{ fontSize: `${statementFontSize}px`, lineHeight: 1.65 }}
-                    className="text-foreground/90 font-sans break-words bg-card/40 border border-border/60 p-3 rounded-xl
+                    className="text-foreground/90 font-sans break-words bg-card/40 border border-border/60 p-3 rounded-xl overflow-x-hidden
                       [&_p]:mb-2 [&_p]:leading-relaxed
-                      [&_code]:bg-muted/80 [&_code]:text-sky-400 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded-md [&_code]:border [&_code]:border-border/50
+                      [&_:not(pre)>code]:bg-muted/80 [&_:not(pre)>code]:text-sky-400 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.9em] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:rounded-md [&_:not(pre)>code]:border [&_:not(pre)>code]:border-border/50
                       [&_pre]:bg-muted/30 [&_pre]:border [&_pre]:border-border/60 [&_pre]:rounded-lg [&_pre]:p-2.5 [&_pre]:my-2 [&_pre]:font-mono [&_pre]:text-[0.88em] [&_pre]:overflow-x-auto [&_pre]:custom-scrollbar
+                      [&_pre_code]:bg-transparent [&_pre_code]:border-0 [&_pre_code]:p-0 [&_pre_code]:text-inherit
+                      [&_img]:max-w-full [&_img]:h-auto [&_img]:my-2 [&_img]:rounded
+                      [&_table]:w-full [&_table]:border-collapse [&_table]:my-2 [&_table]:text-[0.9em]
+                      [&_th]:border [&_th]:border-border/60 [&_th]:px-2 [&_th]:py-1 [&_th]:bg-muted/40 [&_th]:text-left [&_th]:font-semibold
+                      [&_td]:border [&_td]:border-border/60 [&_td]:px-2 [&_td]:py-1
+                      [&_center]:text-center [&_center]:my-2
                       [&_strong]:text-foreground [&_strong]:font-semibold
                       [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ul]:space-y-1
                       [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_ol]:space-y-1
                       [&_li]:text-foreground/90
                       [&_sup]:text-[0.75em] [&_sup]:font-mono [&_sup]:text-primary
                       [&_sub]:text-[0.75em] [&_sub]:font-mono
+                      [&_.tex-font-style-tt]:font-mono [&_.tex-font-style-bf]:font-semibold [&_.tex-font-style-it]:italic
                       [&_.tex-span]:font-serif [&_.tex-span]:italic [&_.tex-span]:text-sky-300 [&_.tex-span]:px-0.5"
                     dangerouslySetInnerHTML={{
                       __html: DOMPurify.sanitize(cleanProblemHtml(problemData.description)),
@@ -999,6 +1081,8 @@ export function ContextColumn({
       {/* ── TAB CONTENT: PRACTICE SESSION & WISHLISTS ───────────────────── */}
       {activeTab === 'SESSION' && (
         <div className="flex-1 min-h-0 flex flex-col p-3 space-y-3 overflow-y-auto custom-scrollbar bg-background/40">
+          {extensionInboxBanner}
+
           {/* 1. Session Stopwatch Timer */}
           <div className="p-2.5 rounded-lg border border-border/70 bg-card/60 flex items-center justify-between">
             <div className="flex items-center gap-2 font-mono">

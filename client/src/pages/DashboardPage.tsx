@@ -23,6 +23,8 @@ import {
   Trash2,
   Cpu,
   Puzzle,
+  Zap,
+  ExternalLink,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -30,11 +32,19 @@ import { Input } from '@/components/ui/input';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { DashboardWishlistsSection } from '@/components/dashboard/DashboardWishlistsSection';
 import { useAuthStore } from '@/stores/auth.store';
+import { useExtensionInboxStore } from '@/stores/extensionInbox.store';
 import { listRoomsApi, createRoomApi, joinRoomApi, deleteOrLeaveRoomApi } from '@/api/rooms';
 import { listWishlistsApi } from '@/api/wishlists';
 import { getApiErrorMessage } from '@/lib/api';
 import { formatRelativeTime } from '@/lib/utils';
-import type { RoomDTO, RoomTemplate, RoomSourceType, ArenaPlatform, WishlistDTO } from '@codev/shared';
+import {
+  getProblemExternalUrl,
+  type RoomDTO,
+  type RoomTemplate,
+  type RoomSourceType,
+  type ArenaPlatform,
+  type WishlistDTO,
+} from '@codev/shared';
 
 const SOURCE_TYPE_LABELS: Record<string, string> = {
   SCRATCHPAD: 'Editor',
@@ -56,15 +66,31 @@ export default function DashboardPage() {
 
   const activeSection: 'WORKSPACES' | 'WISHLISTS' =
     searchParams.get('tab') === 'wishlists' ? 'WISHLISTS' : 'WORKSPACES';
+  const selectedWishlistId = activeSection === 'WISHLISTS' ? searchParams.get('folder') : null;
 
   const setActiveSection = (section: 'WORKSPACES' | 'WISHLISTS') => {
+    if (section === activeSection && !searchParams.get('folder')) return;
     const next = new URLSearchParams(searchParams);
     if (section === 'WISHLISTS') {
       next.set('tab', 'wishlists');
     } else {
       next.delete('tab');
+      next.delete('folder');
     }
-    setSearchParams(next, { replace: true });
+    setSearchParams(next);
+  };
+
+  const handleSelectWishlistId = (wishlistId: string | null, opts?: { replace?: boolean }) => {
+    const currentFolder = searchParams.get('folder');
+    if (wishlistId === currentFolder && activeSection === 'WISHLISTS') return;
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'wishlists');
+    if (wishlistId) {
+      next.set('folder', wishlistId);
+    } else {
+      next.delete('folder');
+    }
+    setSearchParams(next, opts);
   };
 
   // Rooms Data State
@@ -77,14 +103,104 @@ export default function DashboardPage() {
   const [isLoadingWishlists, setIsLoadingWishlists] = useState(true);
   const [wishlistsError, setWishlistsError] = useState<string | null>(null);
 
+  // Extension Pending Inbox
+  const pendingProblems = useExtensionInboxStore((s) => s.pendingProblems);
+  const refreshPendingInbox = useExtensionInboxStore((s) => s.refreshFromServer);
+  const consumePendingItems = useExtensionInboxStore((s) => s.consumeItems);
+  const clearAllPending = useExtensionInboxStore((s) => s.clearAll);
+  const [isLaunchingPending, setIsLaunchingPending] = useState(false);
+  const [targetPendingRoomId, setTargetPendingRoomId] = useState('');
+
+  useEffect(() => {
+    void refreshPendingInbox();
+  }, [refreshPendingInbox]);
+
+  useEffect(() => {
+    if (!targetPendingRoomId && workspaces.length > 0) {
+      const firstCp = workspaces.find((w) => w.sourceType === 'COMPILER');
+      setTargetPendingRoomId((firstCp || workspaces[0]).id);
+    }
+  }, [workspaces, targetPendingRoomId]);
+
+  const handleLaunchNewArenaWithPending = async () => {
+    if (pendingProblems.length === 0 || isLaunchingPending) return;
+    try {
+      setIsLaunchingPending(true);
+      setApiError(null);
+      const first = pendingProblems[0].problem;
+      const roomName =
+        pendingProblems.length === 1
+          ? first.title.slice(0, 60)
+          : `${first.platform === 'LEETCODE' ? 'LeetCode' : 'CF'} Session (${pendingProblems.length} problems)`;
+
+      const room = await createRoomApi({
+        name: roomName,
+        template: 'cpp',
+        sourceType: 'COMPILER',
+        arenaPlatform: first.platform || 'CODEFORCES',
+      });
+
+      const problemsToLoad = pendingProblems.map((p) => p.problem);
+      const keysToConsume = pendingProblems.map((p) => p.key);
+      await consumePendingItems(keysToConsume);
+      navigate(`/rooms/${room.id}`, {
+        state: {
+          importedProblems: problemsToLoad,
+          wishlistName: 'Extension Inbox',
+        },
+      });
+    } catch (err) {
+      setApiError(getApiErrorMessage(err, 'Failed to launch workspace with captured problems'));
+      setIsLaunchingPending(false);
+    }
+  };
+
+  const handleOpenPendingInExistingRoom = async () => {
+    if (pendingProblems.length === 0 || !targetPendingRoomId || isLaunchingPending) return;
+    const problemsToLoad = pendingProblems.map((p) => p.problem);
+    const keysToConsume = pendingProblems.map((p) => p.key);
+    await consumePendingItems(keysToConsume);
+    navigate(`/rooms/${targetPendingRoomId}`, {
+      state: {
+        importedProblems: problemsToLoad,
+        wishlistName: 'Extension Inbox',
+      },
+    });
+  };
+
   // Filters & Views
   const [joinCode, setJoinCode] = useState('');
   const [isJoining, setIsJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterTab, setFilterTab] = useState<'ALL' | 'OWNED' | 'SHARED'>('ALL');
-  const [viewMode, setViewMode] = useState<'GRID' | 'TABLE'>('GRID');
+  const [filterTab, setFilterTabState] = useState<'ALL' | 'OWNED' | 'SHARED'>(() => {
+    try {
+      const saved = sessionStorage.getItem('codev_dashboard_filter_tab');
+      if (saved === 'ALL' || saved === 'OWNED' || saved === 'SHARED') return saved;
+    } catch {}
+    return 'ALL';
+  });
+  const setFilterTab = (tab: 'ALL' | 'OWNED' | 'SHARED') => {
+    setFilterTabState(tab);
+    try {
+      sessionStorage.setItem('codev_dashboard_filter_tab', tab);
+    } catch {}
+  };
+
+  const [viewMode, setViewModeState] = useState<'GRID' | 'TABLE'>(() => {
+    try {
+      const saved = localStorage.getItem('codev_dashboard_view_mode');
+      if (saved === 'GRID' || saved === 'TABLE') return saved;
+    } catch {}
+    return 'GRID';
+  });
+  const setViewMode = (mode: 'GRID' | 'TABLE') => {
+    setViewModeState(mode);
+    try {
+      localStorage.setItem('codev_dashboard_view_mode', mode);
+    } catch {}
+  };
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [launchingTemplate, setLaunchingTemplate] = useState<string | null>(null);
 
@@ -363,6 +479,124 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* Extension Pending Imports Inbox */}
+        {pendingProblems.length > 0 && (
+          <section className="rounded-2xl border border-emerald-500/35 bg-emerald-500/5 p-4 sm:p-5 space-y-3 shadow-xs animate-in fade-in-0 duration-150">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="h-7 w-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-500 shrink-0">
+                  <Zap size={14} />
+                </div>
+                <div>
+                  <h2 className="text-xs sm:text-sm font-bold text-foreground flex items-center gap-1.5">
+                    <span>Captured from CodeV Extension</span>
+                    <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-500 font-mono text-[10px] font-bold">
+                      {pendingProblems.length}
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-muted-foreground">
+                    Questions added from LeetCode/Codeforces while no room was open. Load them into any workspace:
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void clearAllPending()}
+                className="self-start sm:self-auto text-[11px] font-medium text-muted-foreground hover:text-destructive transition-colors cursor-pointer"
+              >
+                Dismiss All
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {pendingProblems.map((entry) => {
+                const extUrl = getProblemExternalUrl(entry.problem);
+                return (
+                  <div
+                    key={entry.key}
+                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg border border-border/70 bg-card/80 text-xs"
+                  >
+                    <span className="text-[9px] font-mono uppercase font-bold px-1 py-0.2 rounded bg-primary/15 text-primary">
+                      {entry.problem.platform === 'LEETCODE' ? 'LC' : 'CF'}
+                    </span>
+                    <span className="font-medium text-foreground truncate max-w-[200px]">
+                      {entry.problem.title}
+                    </span>
+                    {extUrl && (
+                      <a
+                        href={extUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-muted-foreground hover:text-primary p-0.5"
+                        title="Open source problem"
+                      >
+                        <ExternalLink size={10} />
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void consumePendingItems([entry.key])}
+                      className="text-muted-foreground hover:text-destructive p-0.5 rounded cursor-pointer"
+                      title="Remove from inbox"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-emerald-500/20">
+              {workspaces.length > 0 ? (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <select
+                    value={targetPendingRoomId}
+                    onChange={(e) => setTargetPendingRoomId(e.target.value)}
+                    className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring max-w-[220px]"
+                  >
+                    {workspaces.map((ws) => (
+                      <option key={ws.id} value={ws.id}>
+                        {ws.name} (#{ws.id})
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!targetPendingRoomId || isLaunchingPending}
+                    onClick={() => void handleOpenPendingInExistingRoom()}
+                    className="h-8 text-xs gap-1 cursor-pointer"
+                  >
+                    <span>Load into Room</span>
+                    <ArrowRight size={12} />
+                  </Button>
+                </div>
+              ) : (
+                <span />
+              )}
+
+              <Button
+                type="button"
+                size="sm"
+                disabled={isLaunchingPending}
+                onClick={() => void handleLaunchNewArenaWithPending()}
+                className="h-8 text-xs font-semibold gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+              >
+                {isLaunchingPending ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Plus size={13} />
+                )}
+                <span>
+                  Create New CP Arena with {pendingProblems.length === 1 ? 'Question' : `All ${pendingProblems.length}`}
+                </span>
+              </Button>
+            </div>
+          </section>
+        )}
+
         {/* Primary Section Switcher: Workspaces vs. My Wishlists */}
         <div className="flex items-center gap-1.5 p-1 rounded-xl bg-card/50 border border-border/60 w-fit">
           <button
@@ -417,6 +651,8 @@ export default function DashboardPage() {
             wishlistsError={wishlistsError}
             onRefreshWishlists={fetchWishlists}
             workspaces={workspaces}
+            selectedWishlistId={selectedWishlistId}
+            onSelectWishlistId={handleSelectWishlistId}
           />
         ) : (
           <>
@@ -427,7 +663,7 @@ export default function DashboardPage() {
               <Sparkles size={14} className="text-primary" />
               <span>Instant Workspace Templates</span>
             </h2>
-            <span className="text-[11px] text-muted-foreground font-mono">One-click spin up</span>
+            <span className="text-[11px] text-muted-foreground">One-click spin up</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
@@ -436,17 +672,17 @@ export default function DashboardPage() {
               type="button"
               disabled={launchingTemplate !== null}
               onClick={() => handleLaunchTemplate('cpp', 'C++ Competitive Arena', 'COMPILER')}
-              className="p-3.5 sm:p-4 rounded-xl border border-primary/40 bg-primary/5 hover:border-primary hover:bg-primary/10 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left space-y-1 group cursor-pointer disabled:opacity-60"
+              className="p-3.5 sm:p-4 rounded-xl border border-primary/40 bg-primary/5 hover:border-primary hover:bg-primary/10 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left flex flex-col justify-start h-full gap-1.5 group cursor-pointer disabled:opacity-60"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                  <span>C++ CP Arena</span>
-                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 bg-primary/20 text-primary rounded font-bold">
+              <div className="w-full flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">C++ CP Arena</span>
+                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 bg-primary/20 text-primary rounded font-bold shrink-0">
                     Codeforces
                   </span>
                 </span>
                 {launchingTemplate === 'cpp' ? (
-                  <Loader2 size={14} className="text-primary animate-spin" />
+                  <Loader2 size={14} className="text-primary animate-spin shrink-0" />
                 ) : (
                   <Terminal size={14} className="text-primary shrink-0" />
                 )}
@@ -461,14 +697,14 @@ export default function DashboardPage() {
               type="button"
               disabled={launchingTemplate !== null}
               onClick={() => handleLaunchTemplate('python', 'Python Workspace', 'SCRATCHPAD')}
-              className="p-3.5 sm:p-4 rounded-xl border border-border/70 bg-card/40 hover:border-primary/50 hover:bg-card/70 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left space-y-1 group cursor-pointer disabled:opacity-60"
+              className="p-3.5 sm:p-4 rounded-xl border border-border/70 bg-card/40 hover:border-primary/50 hover:bg-card/70 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left flex flex-col justify-start h-full gap-1.5 group cursor-pointer disabled:opacity-60"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+              <div className="w-full flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors truncate">
                   Python 3 Workspace
                 </span>
                 {launchingTemplate === 'python' ? (
-                  <Loader2 size={14} className="text-primary animate-spin" />
+                  <Loader2 size={14} className="text-primary animate-spin shrink-0" />
                 ) : (
                   <FileCode size={14} className="text-primary shrink-0" />
                 )}
@@ -483,14 +719,14 @@ export default function DashboardPage() {
               type="button"
               disabled={launchingTemplate !== null}
               onClick={() => handleLaunchTemplate('typescript', 'TypeScript Scratchpad', 'SCRATCHPAD')}
-              className="p-3.5 sm:p-4 rounded-xl border border-border/70 bg-card/40 hover:border-primary/50 hover:bg-card/70 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left space-y-1 group cursor-pointer disabled:opacity-60"
+              className="p-3.5 sm:p-4 rounded-xl border border-border/70 bg-card/40 hover:border-primary/50 hover:bg-card/70 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left flex flex-col justify-start h-full gap-1.5 group cursor-pointer disabled:opacity-60"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+              <div className="w-full flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors truncate">
                   TypeScript Scratchpad
                 </span>
                 {launchingTemplate === 'typescript' ? (
-                  <Loader2 size={14} className="text-primary animate-spin" />
+                  <Loader2 size={14} className="text-primary animate-spin shrink-0" />
                 ) : (
                   <Code size={14} className="text-primary shrink-0" />
                 )}
@@ -505,17 +741,17 @@ export default function DashboardPage() {
               type="button"
               disabled={launchingTemplate !== null}
               onClick={() => handleLaunchTemplate('c', 'C Systems Playground', 'COMPILER')}
-              className="p-3.5 sm:p-4 rounded-xl border border-border/70 bg-card/40 hover:border-primary/50 hover:bg-card/70 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left space-y-1 group cursor-pointer disabled:opacity-60"
+              className="p-3.5 sm:p-4 rounded-xl border border-border/70 bg-card/40 hover:border-primary/50 hover:bg-card/70 hover:-translate-y-0.5 hover:shadow-sm transition-all duration-150 text-left flex flex-col justify-start h-full gap-1.5 group cursor-pointer disabled:opacity-60"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5">
-                  <span>C Systems Playground</span>
-                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 bg-muted text-muted-foreground rounded font-bold">
+              <div className="w-full flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">C Systems Playground</span>
+                  <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 bg-muted text-muted-foreground rounded font-bold shrink-0">
                     gcc
                   </span>
                 </span>
                 {launchingTemplate === 'c' ? (
-                  <Loader2 size={14} className="text-primary animate-spin" />
+                  <Loader2 size={14} className="text-primary animate-spin shrink-0" />
                 ) : (
                   <Cpu size={14} className="text-primary shrink-0" />
                 )}
@@ -559,7 +795,7 @@ export default function DashboardPage() {
                   placeholder="Enter room code..."
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value)}
-                  className="pl-8 h-8 text-xs font-mono rounded-lg bg-background/60 w-full"
+                  className="pl-8 h-8 text-xs rounded-lg bg-background/60 w-full"
                 />
               </div>
               <Button
@@ -575,7 +811,7 @@ export default function DashboardPage() {
           </div>
 
           {joinError && (
-            <p className="text-xs text-destructive font-mono bg-destructive/10 border border-destructive/20 rounded-lg p-2">
+            <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2">
               {joinError}
             </p>
           )}
@@ -630,7 +866,7 @@ export default function DashboardPage() {
                   placeholder="Filter rooms..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-8 pr-2.5 h-8 text-xs rounded-lg bg-background/50 border border-input focus:border-ring outline-none w-full sm:w-44 font-mono"
+                  className="pl-8 pr-2.5 h-8 text-xs rounded-lg bg-background/50 border border-input focus:border-ring outline-none w-full sm:w-44"
                 />
               </div>
 
@@ -663,7 +899,7 @@ export default function DashboardPage() {
           {isLoadingRooms ? (
             <div className="rounded-xl border border-border/60 p-12 text-center space-y-3 bg-card/20">
               <Loader2 size={24} className="animate-spin text-primary mx-auto" />
-              <p className="text-xs text-muted-foreground font-mono">Loading your workspaces...</p>
+              <p className="text-xs text-muted-foreground">Loading your workspaces...</p>
             </div>
           ) : apiError ? (
             <div className="rounded-xl border border-destructive/30 p-8 text-center space-y-2 bg-destructive/5">
@@ -707,81 +943,83 @@ export default function DashboardPage() {
                 <Link
                   key={ws.id}
                   to={`/rooms/${ws.id}`}
-                  className="rounded-xl border border-border/70 bg-card/60 backdrop-blur-xs p-4 sm:p-5 space-y-3.5 sm:space-y-4 hover:border-primary/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 group cursor-pointer block"
+                  className="rounded-xl border border-border/70 bg-card/60 backdrop-blur-xs p-4 sm:p-5 flex flex-col justify-between h-full gap-4 hover:border-primary/40 hover:-translate-y-0.5 hover:shadow-md transition-all duration-150 group cursor-pointer"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <FolderGit2 size={16} className="text-primary shrink-0" />
-                        <h3 className="font-semibold text-sm group-hover:text-primary transition-colors truncate">
-                          {ws.name}
-                        </h3>
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <FolderGit2 size={16} className="text-primary shrink-0" />
+                          <h3 className="font-semibold text-sm group-hover:text-primary transition-colors truncate">
+                            {ws.name}
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono">
+                          <span className="truncate">{ws.id.slice(0, 8)}…</span>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); copyRoomId(ws.id); }}
+                            className="hover:text-foreground cursor-pointer transition-colors shrink-0"
+                            title="Copy room code"
+                          >
+                            {copiedId === ws.id ? (
+                              <Check size={12} className="text-emerald-500" />
+                            ) : (
+                              <Copy size={12} />
+                            )}
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-mono">
-                        <span className="truncate">{ws.id.slice(0, 8)}…</span>
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        <span
+                          className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${
+                            ws.role === 'OWNER'
+                              ? 'bg-primary/10 text-primary border-primary/20'
+                              : 'bg-muted text-muted-foreground border-border/60'
+                          }`}
+                        >
+                          {ROLE_LABELS[ws.role] ?? ws.role}
+                        </span>
                         <button
                           type="button"
-                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); copyRoomId(ws.id); }}
-                          className="hover:text-foreground cursor-pointer transition-colors shrink-0"
-                          title="Copy room code"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setActionTarget({
+                              workspace: ws,
+                              type: ws.role === 'OWNER' ? 'DELETE' : 'LEAVE',
+                            });
+                          }}
+                          className="p-1 rounded-md text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
+                          title={ws.role === 'OWNER' ? 'Delete workspace' : 'Leave workspace'}
                         >
-                          {copiedId === ws.id ? (
-                            <Check size={12} className="text-emerald-500" />
-                          ) : (
-                            <Copy size={12} />
-                          )}
+                          {ws.role === 'OWNER' ? <Trash2 size={12} /> : <LogOut size={12} />}
                         </button>
                       </div>
                     </div>
-                    <div className="shrink-0 flex items-center gap-1.5">
-                      <span
-                        className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
-                          ws.role === 'OWNER'
-                            ? 'bg-primary/10 text-primary border-primary/20'
-                            : 'bg-muted text-muted-foreground border-border/60'
-                        }`}
-                      >
-                        {ROLE_LABELS[ws.role] ?? ws.role}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setActionTarget({
-                            workspace: ws,
-                            type: ws.role === 'OWNER' ? 'DELETE' : 'LEAVE',
-                          });
-                        }}
-                        className="p-1 rounded-md text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 transition-colors cursor-pointer"
-                        title={ws.role === 'OWNER' ? 'Delete workspace' : 'Leave workspace'}
-                      >
-                        {ws.role === 'OWNER' ? <Trash2 size={12} /> : <LogOut size={12} />}
-                      </button>
-                    </div>
+
+                    {ws.description && (
+                      <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                        {ws.description}
+                      </p>
+                    )}
                   </div>
 
-                  {ws.description && (
-                    <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                      {ws.description}
-                    </p>
-                  )}
-
-                  <div className="flex items-center justify-between text-xs text-muted-foreground pt-2 border-t border-border/40 font-mono">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-medium text-muted-foreground/80 px-1.5 py-0.5 bg-muted rounded">
+                  <div className="space-y-2.5 pt-2.5 border-t border-border/40">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                      <span className="text-[10px] font-medium text-muted-foreground/85 px-1.5 py-0.5 bg-muted rounded">
                         {SOURCE_TYPE_LABELS[ws.sourceType] ?? ws.sourceType}
                       </span>
+                      <div className="flex items-center gap-1.5 text-[11px]">
+                        <Clock size={12} />
+                        <span>{formatRelativeTime(ws.updatedAt)}</span>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <Clock size={12} />
-                      <span>{formatRelativeTime(ws.updatedAt)}</span>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center justify-between text-xs font-mono text-primary group-hover:text-primary transition-colors pt-0.5">
-                    <span>Open workspace</span>
-                    <ArrowRight size={13} />
+                    <div className="flex items-center justify-between text-xs font-medium text-primary group-hover:text-primary transition-colors">
+                      <span>Open workspace</span>
+                      <ArrowRight size={13} />
+                    </div>
                   </div>
                 </Link>
               ))}
@@ -789,7 +1027,7 @@ export default function DashboardPage() {
           ) : (
             /* Table View with responsive overflow */
             <div className="rounded-xl border border-border/70 overflow-x-auto bg-card/40">
-              <table className="w-full text-left text-xs font-mono min-w-[540px]">
+              <table className="w-full text-left text-xs min-w-[540px] tabular-nums">
                 <thead className="bg-muted/50 border-b border-border/60 text-muted-foreground">
                   <tr>
                     <th className="py-2.5 px-4 font-medium">Workspace</th>
@@ -809,7 +1047,7 @@ export default function DashboardPage() {
                           <span className="truncate max-w-[150px] sm:max-w-xs">{ws.name}</span>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-muted-foreground">
+                      <td className="py-3 px-4 text-muted-foreground font-mono">
                         <div className="flex items-center gap-1.5">
                           <span>{ws.id.slice(0, 8)}…</span>
                           <button
@@ -894,7 +1132,7 @@ export default function DashboardPage() {
             </div>
 
             {createModalError && (
-              <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2 font-mono">
+              <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2">
                 {createModalError}
               </p>
             )}
@@ -979,7 +1217,7 @@ export default function DashboardPage() {
                         }`}
                       >
                         <div className="text-[11px] font-semibold leading-tight">{label}</div>
-                        <div className="text-[10px] font-mono mt-0.5 leading-tight opacity-70">{desc}</div>
+                        <div className="text-[10px] mt-0.5 leading-tight opacity-75">{desc}</div>
                       </button>
                     ))}
                   </div>
@@ -1049,7 +1287,7 @@ export default function DashboardPage() {
                   {actionTarget.type === 'DELETE' ? (
                     <>
                       Are you sure you want to permanently delete{' '}
-                      <strong className="text-foreground font-mono">
+                      <strong className="text-foreground">
                         {actionTarget.workspace.name}
                       </strong>
                       ? All collaborative files, Yjs snapshots, and room history will be removed.
@@ -1057,7 +1295,7 @@ export default function DashboardPage() {
                   ) : (
                     <>
                       Are you sure you want to leave{' '}
-                      <strong className="text-foreground font-mono">
+                      <strong className="text-foreground">
                         {actionTarget.workspace.name}
                       </strong>
                       ? You will need an invite code to rejoin this room.

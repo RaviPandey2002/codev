@@ -22,6 +22,10 @@ import type { ArenaPlatform, ProblemData, RoomDTO, RoomRole } from '@codev/share
 
 export default function RoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
+  return <RoomWorkspaceView key={roomId || 'unknown'} roomId={roomId} />;
+}
+
+function RoomWorkspaceView({ roomId }: { roomId: string | undefined }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const consumedImportRef = useRef<string | null>(null);

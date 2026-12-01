@@ -146,7 +146,7 @@ export default function ImportLauncherPage() {
         {isLoading ? (
           <div className="rounded-2xl border border-border/70 bg-card/70 p-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Loader2 size={24} className="animate-spin text-primary" />
-            <p className="text-xs font-mono">Loading captured problem...</p>
+            <p className="text-xs">Loading captured problem...</p>
           </div>
         ) : error && !problem ? (
           <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-6 space-y-4 text-center">
@@ -158,7 +158,7 @@ export default function ImportLauncherPage() {
         ) : problem ? (
           <>
             {error && (
-              <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2.5 font-mono">
+              <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2.5">
                 {error}
               </p>
             )}
@@ -199,7 +199,7 @@ export default function ImportLauncherPage() {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   <Clock size={12} className="text-amber-500" />
                   {problem.timeLimit || '2.0s'}
@@ -261,7 +261,7 @@ export default function ImportLauncherPage() {
                       type="button"
                       disabled={isLaunching}
                       onClick={() => handleOpenExistingRoom(ws.id)}
-                      className="p-3 rounded-xl border border-border/70 bg-card/50 hover:bg-accent/40 hover:border-primary/40 transition-all text-left flex items-center justify-between gap-2 cursor-pointer group disabled:opacity-50"
+                      className="p-3 rounded-xl border border-border/70 bg-card/50 hover:bg-accent/40 hover:border-primary/40 transition-all text-left flex items-center justify-between gap-2 h-full cursor-pointer group disabled:opacity-50"
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-1.5">
@@ -270,8 +270,8 @@ export default function ImportLauncherPage() {
                             {ws.name}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-muted-foreground pl-5">
-                          <span>#{ws.id}</span>
+                        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground pl-5">
+                          <span className="font-mono">#{ws.id}</span>
                           <span>&middot;</span>
                           <span>{ws.sourceType === 'COMPILER' ? ws.arenaPlatform || 'CP Arena' : 'Editor'}</span>
                         </div>

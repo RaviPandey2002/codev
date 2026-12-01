@@ -137,11 +137,11 @@ export function WishlistLaunchModal({
 
         {/* Modal Header */}
         <div className="space-y-1.5 pr-6">
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-            <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary font-bold">
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+            <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary font-mono font-bold">
               {inferredPlatform}
             </span>
-            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-semibold">
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground font-medium tabular-nums">
               {target.problems.length} {target.problems.length === 1 ? 'problem' : 'problems'}
             </span>
           </div>
@@ -154,7 +154,7 @@ export function WishlistLaunchModal({
         </div>
 
         {launchError && (
-          <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2.5 font-mono">
+          <p className="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded-lg p-2.5">
             {launchError}
           </p>
         )}
@@ -258,8 +258,8 @@ export function WishlistLaunchModal({
                         {ws.name}
                       </span>
                     </div>
-                    <p className="text-[10px] font-mono text-muted-foreground pl-4 truncate">
-                      #{ws.id.slice(0, 8)} ·{' '}
+                    <p className="text-[10px] text-muted-foreground pl-4 truncate">
+                      <span className="font-mono">#{ws.id.slice(0, 8)}</span> ·{' '}
                       {ws.sourceType === 'COMPILER' ? ws.arenaPlatform || 'CP Arena' : 'Editor'}
                     </p>
                   </div>
