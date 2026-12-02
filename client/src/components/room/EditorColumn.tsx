@@ -12,7 +12,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import {
   CollaborativeEditor,
@@ -37,9 +37,9 @@ interface EditorColumnProps {
   hasCustomTemplateForLang: boolean;
   savedTemplateFlash: boolean;
   onLanguageChange: (lang: ExecutionLanguage) => void;
-  onFormatCode: () => void;
+  onFormatCode: () => Promise<boolean> | void;
   onSaveCustomTemplate: () => void;
-  onResetToTemplate: () => void;
+  onResetToTemplate: (skipConfirm?: boolean) => void;
   onClearCustomTemplate: () => void;
   isSynced: boolean;
   onPeerCountChange: (count: number) => void;
@@ -75,6 +75,43 @@ export function EditorColumn({
   onRunCode,
 }: EditorColumnProps) {
   const langMeta = LANGUAGE_META[language] || LANGUAGE_META.cpp;
+  const [formattedFlash, setFormattedFlash] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const formatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setConfirmReset(false);
+    if (resetConfirmTimerRef.current) clearTimeout(resetConfirmTimerRef.current);
+  }, [language, roomId]);
+
+  useEffect(() => {
+    return () => {
+      if (formatTimerRef.current) clearTimeout(formatTimerRef.current);
+      if (resetConfirmTimerRef.current) clearTimeout(resetConfirmTimerRef.current);
+    };
+  }, []);
+
+  const handleFormatClick = async () => {
+    const ok = await onFormatCode();
+    if (ok !== false) {
+      setFormattedFlash(true);
+      if (formatTimerRef.current) clearTimeout(formatTimerRef.current);
+      formatTimerRef.current = setTimeout(() => setFormattedFlash(false), 1600);
+    }
+  };
+
+  const handleResetClick = () => {
+    if (!confirmReset) {
+      setConfirmReset(true);
+      if (resetConfirmTimerRef.current) clearTimeout(resetConfirmTimerRef.current);
+      resetConfirmTimerRef.current = setTimeout(() => setConfirmReset(false), 3000);
+      return;
+    }
+    setConfirmReset(false);
+    if (resetConfirmTimerRef.current) clearTimeout(resetConfirmTimerRef.current);
+    onResetToTemplate(true);
+  };
 
   // Direct DOM ref for cursor position so typing/moving cursor never re-renders
   const cursorLabelRef = useRef<HTMLSpanElement | null>(null);
@@ -172,12 +209,23 @@ export function EditorColumn({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={onFormatCode}
+            onClick={handleFormatClick}
             disabled={isEffectiveReadOnly}
-            className="h-6 px-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 flex items-center gap-1 text-[11px] font-mono cursor-pointer disabled:opacity-50"
+            className={`h-6 px-1.5 rounded flex items-center gap-1 text-[11px] font-mono cursor-pointer disabled:opacity-50 transition-colors ${
+              formattedFlash
+                ? 'text-emerald-500 bg-emerald-500/10'
+                : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+            }`}
             title="Format Document"
           >
-            <AlignLeft size={12} />
+            {formattedFlash ? (
+              <>
+                <Check size={12} />
+                <span className="hidden xl:inline">Formatted</span>
+              </>
+            ) : (
+              <AlignLeft size={12} />
+            )}
           </button>
 
           <button
@@ -216,18 +264,24 @@ export function EditorColumn({
 
           <button
             type="button"
-            onClick={onResetToTemplate}
+            onClick={handleResetClick}
             disabled={isEffectiveReadOnly}
-            className="h-6 px-2 rounded text-[11px] font-mono flex items-center gap-1 text-muted-foreground hover:text-foreground hover:bg-muted/50 cursor-pointer disabled:opacity-50"
+            className={`h-6 px-2 rounded text-[11px] font-mono flex items-center gap-1 cursor-pointer disabled:opacity-50 transition-colors ${
+              confirmReset
+                ? 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+            }`}
             title={
-              hasCustomTemplateForLang
-                ? `Reset editor to your saved ${langMeta.label} template`
-                : `Reset editor to default ${langMeta.label} template`
+              confirmReset
+                ? 'Click again to replace editor code with template'
+                : hasCustomTemplateForLang
+                  ? `Reset editor to your saved ${langMeta.label} template`
+                  : `Reset editor to default ${langMeta.label} template`
             }
           >
             <RotateCcw size={12} />
-            <span className="hidden lg:inline">
-              {hasCustomTemplateForLang ? 'My Template' : 'Template'}
+            <span className={confirmReset ? 'inline' : 'hidden lg:inline'}>
+              {confirmReset ? 'Confirm Reset?' : hasCustomTemplateForLang ? 'My Template' : 'Template'}
             </span>
           </button>
 

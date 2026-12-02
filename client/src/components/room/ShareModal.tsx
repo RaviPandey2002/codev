@@ -9,9 +9,8 @@ import {
   Users,
   Trash2,
   Shield,
-  Eye,
-  Edit3,
   Loader2,
+  Mail,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,13 +40,62 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
   const [inviteRole, setInviteRole] = useState<RoomRole>('EDITOR');
   const [isInviting, setIsInviting] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteUnregisteredEmail, setInviteUnregisteredEmail] = useState<string | null>(null);
   const [inviteSuccess, setInviteSuccess] = useState<string | null>(null);
+  const [updatingRoleUserId, setUpdatingRoleUserId] = useState<string | null>(null);
+  const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
+  const [removingUserId, setRemovingUserId] = useState<string | null>(null);
 
   const isOwner = userRole === 'OWNER';
   const shareUrl = `${window.location.origin}/rooms/${room.id}`;
 
+  const copyToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below for non-HTTPS origins or restricted clipboard permissions
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const buildMailtoHref = (recipientEmail = '') => {
+    const subject = `Join "${room.name}" workspace on CodeV`;
+    const body = [
+      `Hi,`,
+      ``,
+      `Join my collaborative CodeV workspace "${room.name}":`,
+      `${shareUrl}`,
+      ``,
+      `Room Code: ${room.id}`,
+    ].join('\n');
+    const addr = recipientEmail ? encodeURIComponent(recipientEmail.trim()) : '';
+    return `mailto:${addr}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  };
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setConfirmRemoveUserId(null);
+      setInviteError(null);
+      setInviteUnregisteredEmail(null);
+      setInviteSuccess(null);
+      return;
+    }
 
     const fetchMembers = async () => {
       setIsLoadingMembers(true);
@@ -79,36 +127,32 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
   if (!isOpen) return null;
 
   const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    if (await copyToClipboard(shareUrl)) {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2000);
-    } catch {
-      // Fallback
     }
   };
 
   const handleCopyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(room.id);
+    if (await copyToClipboard(room.id)) {
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 2000);
-    } catch {
-      // Fallback
     }
   };
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteIdentifier.trim() || isInviting) return;
+    const rawIdentifier = inviteIdentifier.trim();
+    if (!rawIdentifier || isInviting) return;
 
     setIsInviting(true);
     setInviteError(null);
+    setInviteUnregisteredEmail(null);
     setInviteSuccess(null);
 
     try {
       const newMember = await inviteRoomMemberApi(room.id, {
-        identifier: inviteIdentifier.trim(),
+        identifier: rawIdentifier,
         role: inviteRole,
       });
 
@@ -117,33 +161,66 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
         return [newMember, ...filtered];
       });
 
-      setInviteSuccess(`Added @${newMember.username} as ${newMember.role}`);
+      setInviteSuccess(
+        `Added @${newMember.username} as ${newMember.role}. Share the workspace link above so they can jump in.`
+      );
       setInviteIdentifier('');
-      setTimeout(() => setInviteSuccess(null), 3000);
+      setTimeout(() => setInviteSuccess(null), 4500);
     } catch (err: any) {
+      const code = err.response?.data?.error?.code;
       const msg =
         err.response?.data?.error?.message ||
         err.message ||
-        'Failed to invite collaborator';
-      setInviteError(msg);
+        'Failed to add collaborator';
+      if (code === 'USER_NOT_FOUND' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawIdentifier)) {
+        setInviteError(`No CodeV account found for "${rawIdentifier}". You can still send them an email invite with the link.`);
+        setInviteUnregisteredEmail(rawIdentifier);
+      } else {
+        setInviteError(msg);
+      }
     } finally {
       setIsInviting(false);
     }
   };
 
-  const handleRemoveMember = async (userId: string, username: string) => {
-    if (!window.confirm(`Remove @${username} from this workspace?`)) return;
+  const handleRoleChange = async (member: RoomMemberDTO, nextRole: RoomRole) => {
+    if (member.role === nextRole || updatingRoleUserId) return;
+    setUpdatingRoleUserId(member.userId);
+    setInviteError(null);
+    try {
+      const updated = await inviteRoomMemberApi(room.id, {
+        identifier: member.username,
+        role: nextRole,
+      });
+      setMembers((prev) => prev.map((m) => (m.userId === member.userId ? updated : m)));
+    } catch (err: any) {
+      setInviteError(err.response?.data?.error?.message || 'Failed to update role');
+    } finally {
+      setUpdatingRoleUserId(null);
+    }
+  };
 
+  const handleRemoveMember = async (userId: string) => {
+    setRemovingUserId(userId);
+    setInviteError(null);
     try {
       await removeRoomMemberApi(room.id, userId);
       setMembers((prev) => prev.filter((m) => m.userId !== userId));
+      setConfirmRemoveUserId(null);
     } catch (err: any) {
-      alert(err.response?.data?.error?.message || 'Failed to remove member');
+      setInviteError(err.response?.data?.error?.message || 'Failed to remove member');
+    } finally {
+      setRemovingUserId(null);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in-0 duration-150">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs animate-in fade-in-0 duration-150"
+    >
       <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-card border border-border/80 rounded-2xl p-5 sm:p-6 shadow-2xl space-y-5 relative animate-in zoom-in-95 fade-in-0 duration-200">
         {/* Close Button */}
         <button
@@ -202,10 +279,11 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-xs pt-1 border-t border-border/40">
-            <span className="text-muted-foreground font-mono">Room Code:</span>
-            <div className="flex items-center gap-2 font-mono font-semibold text-foreground">
-              <span>{room.id}</span>
+          <div className="flex items-center justify-between text-xs pt-1 border-t border-border/40 gap-2">
+            <span className="text-muted-foreground font-mono">
+              Room Code: <span className="font-semibold text-foreground">{room.id}</span>
+            </span>
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={handleCopyCode}
@@ -213,6 +291,14 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
               >
                 {copiedCode ? 'Copied!' : 'Copy Code'}
               </button>
+              <a
+                href={buildMailtoHref()}
+                className="inline-flex items-center gap-1 text-primary hover:underline text-[11px] font-medium"
+                title="Open your email app with workspace link and room code"
+              >
+                <Mail size={11} />
+                <span>Email Link</span>
+              </a>
             </div>
           </div>
         </div>
@@ -224,20 +310,26 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
               <Users size={14} className="text-primary" />
               <span>Workspace Collaborators</span>
             </div>
-            <span className="text-[11px] font-mono text-muted-foreground">
+            <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
               {1 + members.length} total
             </span>
           </div>
 
-          {/* Invite Form (Owner Only) */}
+          {/* Add Registered User Form (Owner Only) */}
           {isOwner && (
             <form onSubmit={handleInvite} className="space-y-2">
               <div className="flex gap-2">
                 <Input
                   type="text"
-                  placeholder="Enter username or email..."
+                  placeholder="Registered username or email..."
                   value={inviteIdentifier}
-                  onChange={(e) => setInviteIdentifier(e.target.value)}
+                  onChange={(e) => {
+                    setInviteIdentifier(e.target.value);
+                    if (inviteError) {
+                      setInviteError(null);
+                      setInviteUnregisteredEmail(null);
+                    }
+                  }}
                   className="h-8 text-xs flex-1"
                 />
                 <select
@@ -255,17 +347,29 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
                   className="h-8 px-3 text-xs gap-1.5 cursor-pointer shrink-0"
                 >
                   {isInviting ? <Loader2 size={12} className="animate-spin" /> : <UserPlus size={12} />}
-                  <span>Invite</span>
+                  <span>Add</span>
                 </Button>
               </div>
+              <p className="text-[10px] text-muted-foreground">
+                Grants instant workspace access to existing CodeV accounts (use &ldquo;Email Link&rdquo; above to notify peers).
+              </p>
 
               {inviteError && (
-                <p className="text-[11px] text-destructive bg-destructive/10 border border-destructive/20 rounded-md p-1.5 font-mono">
-                  {inviteError}
-                </p>
+                <div className="text-[11px] text-destructive bg-destructive/10 border border-destructive/20 rounded-md p-2 space-y-1.5">
+                  <p>{inviteError}</p>
+                  {inviteUnregisteredEmail && (
+                    <a
+                      href={buildMailtoHref(inviteUnregisteredEmail)}
+                      className="inline-flex items-center gap-1 font-medium text-foreground bg-background/80 hover:bg-background border border-border/70 px-2 py-1 rounded text-[11px]"
+                    >
+                      <Mail size={11} className="text-primary" />
+                      <span>Compose invite email to {inviteUnregisteredEmail}</span>
+                    </a>
+                  )}
+                </div>
               )}
               {inviteSuccess && (
-                <p className="text-[11px] text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded-md p-1.5 font-mono">
+                <p className="text-[11px] text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded-md p-2">
                   {inviteSuccess}
                 </p>
               )}
@@ -301,13 +405,13 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
               </div>
             ) : members.length === 0 ? (
               <div className="py-4 text-center text-xs text-muted-foreground">
-                No external collaborators invited yet.
+                No external collaborators added yet.
               </div>
             ) : (
               members.map((member) => (
                 <div
                   key={member.id}
-                  className="flex items-center justify-between px-3 py-2 text-xs hover:bg-muted/40 transition-colors"
+                  className="flex items-center justify-between px-3 py-2 text-xs hover:bg-muted/40 transition-colors gap-2"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="h-6 w-6 rounded-full bg-muted border border-border/60 text-muted-foreground flex items-center justify-center font-bold text-[10px] shrink-0">
@@ -318,28 +422,59 @@ export function ShareModal({ room, userRole, isOpen, onClose }: ShareModalProps)
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                        member.role === 'EDITOR'
-                          ? 'bg-blue-500/10 text-blue-500'
-                          : 'bg-muted text-muted-foreground'
-                      }`}
-                    >
-                      {member.role === 'EDITOR' ? <Edit3 size={10} /> : <Eye size={10} />}
-                      {member.role}
-                    </span>
-
-                    {isOwner && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveMember(member.userId, member.username)}
-                        className="text-muted-foreground hover:text-destructive p-1 rounded hover:bg-destructive/10 cursor-pointer transition-colors"
-                        title={`Remove @${member.username}`}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isOwner ? (
+                      <select
+                        value={member.role}
+                        disabled={updatingRoleUserId === member.userId}
+                        onChange={(e) => handleRoleChange(member, e.target.value as RoomRole)}
+                        className="h-6 px-1.5 rounded border border-border/60 bg-background text-[10px] font-mono text-foreground cursor-pointer disabled:opacity-50"
+                        title={`Change role for @${member.username}`}
                       >
-                        <Trash2 size={12} />
-                      </button>
+                        <option value="EDITOR">EDITOR</option>
+                        <option value="VIEWER">VIEWER</option>
+                      </select>
+                    ) : (
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                          member.role === 'EDITOR'
+                            ? 'bg-blue-500/10 text-blue-500'
+                            : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {member.role}
+                      </span>
                     )}
+
+                    {isOwner &&
+                      (confirmRemoveUserId === member.userId ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={removingUserId === member.userId}
+                            onClick={() => handleRemoveMember(member.userId)}
+                            className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive text-destructive-foreground hover:opacity-90 cursor-pointer disabled:opacity-50"
+                          >
+                            {removingUserId === member.userId ? '...' : 'Remove'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveUserId(null)}
+                            className="px-1.5 py-0.5 rounded text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveUserId(member.userId)}
+                          className="text-muted-foreground hover:text-destructive p-1 rounded hover:bg-destructive/10 cursor-pointer transition-colors"
+                          title={`Remove @${member.username}`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      ))}
                   </div>
                 </div>
               ))

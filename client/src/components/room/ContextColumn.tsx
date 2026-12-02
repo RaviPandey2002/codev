@@ -180,6 +180,13 @@ export function ContextColumn({
   const [selectedWishlistId, setSelectedWishlistId] = useState<string | null>(null);
   const [isLoadingWishlists, setIsLoadingWishlists] = useState(false);
   const [wishlistsError, setWishlistsError] = useState<string | null>(null);
+  const [confirmClearSession, setConfirmClearSession] = useState(false);
+
+  useEffect(() => {
+    if (!queue || queue.length === 0) {
+      setConfirmClearSession(false);
+    }
+  }, [queue?.length]);
 
   const refreshWishlists = useCallback(async () => {
     if (!isCpMode) return;
@@ -633,7 +640,7 @@ export function ContextColumn({
               <ListOrdered size={12} className="text-amber-500" />
               <span>Session</span>
               {queue && queue.length > 0 && (
-                <span className="px-1 py-0.2 rounded-full bg-amber-500/20 text-amber-500 dark:text-amber-300 text-[10px] font-bold">
+                <span className="px-1.5 py-0.5 leading-none rounded-full bg-amber-500/20 text-amber-500 dark:text-amber-300 text-[10px] font-bold">
                   {queue.length}
                 </span>
               )}
@@ -653,7 +660,7 @@ export function ContextColumn({
               <Bookmark size={12} className="text-amber-500" />
               <span>Wishlists</span>
               {wishlists.length > 0 && (
-                <span className="px-1 py-0.2 rounded-full bg-muted text-muted-foreground text-[10px] font-bold">
+                <span className="px-1.5 py-0.5 leading-none rounded-full bg-muted text-muted-foreground text-[10px] font-bold">
                   {wishlists.length}
                 </span>
               )}
@@ -1021,7 +1028,7 @@ export function ContextColumn({
                   <div className="flex items-center justify-between">
                     <h4 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                       <span>Sample Testcases</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.2 bg-muted text-muted-foreground rounded-full font-bold">
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 leading-none bg-muted text-muted-foreground rounded-full font-bold">
                         {problemData.sampleCases.length}
                       </span>
                     </h4>
@@ -1225,7 +1232,7 @@ export function ContextColumn({
               <span className="font-semibold text-foreground flex items-center gap-1.5">
                 <ListOrdered size={13} className="text-primary" />
                 <span>Active Playlist</span>
-                <span className="px-1.5 py-0.2 rounded-full bg-muted text-[10px] font-bold text-foreground">
+                <span className="px-1.5 py-0.5 leading-none rounded-full bg-muted text-[10px] font-bold text-foreground">
                   {queue.length}
                 </span>
               </span>
@@ -1264,19 +1271,36 @@ export function ContextColumn({
                     Clear Solved
                   </button>
                 )}
-                {onClearSession && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(`Clear all ${queue.length} problems from this session playlist?`)) {
-                        onClearSession();
-                      }
-                    }}
-                    className="text-[10px] font-medium text-muted-foreground hover:text-destructive cursor-pointer"
-                  >
-                    Clear Session
-                  </button>
-                )}
+                {onClearSession &&
+                  (confirmClearSession ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClearSession(false);
+                          onClearSession();
+                        }}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive text-destructive-foreground hover:opacity-90 cursor-pointer"
+                      >
+                        Confirm Clear ({queue.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearSession(false)}
+                        className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearSession(true)}
+                      className="text-[10px] font-medium text-muted-foreground hover:text-destructive cursor-pointer"
+                    >
+                      Clear Session
+                    </button>
+                  ))}
               </div>
             )}
 
@@ -1518,7 +1542,7 @@ export function ContextColumn({
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
                             onDoubleClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-muted/60 hover:bg-sky-500/15 text-muted-foreground hover:text-sky-400 border border-border/50 transition-colors"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 leading-none rounded bg-muted/60 hover:bg-sky-500/15 text-muted-foreground hover:text-sky-400 border border-border/50 transition-colors"
                             title="Open problem on official platform"
                           >
                             <ExternalLink size={10} />

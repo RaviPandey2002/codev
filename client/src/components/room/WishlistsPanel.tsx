@@ -98,6 +98,7 @@ export function WishlistsPanel({
   const [pulledFeedbackId, setPulledFeedbackId] = useState<string | null>(null);
   const [cloningCuratedId, setCloningCuratedId] = useState<string | null>(null);
   const [clonedCuratedId, setClonedCuratedId] = useState<string | null>(null);
+  const [confirmDeleteWishlistId, setConfirmDeleteWishlistId] = useState<string | null>(null);
 
   const queueKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -175,14 +176,15 @@ export function WishlistsPanel({
     e: React.MouseEvent
   ) => {
     e.stopPropagation();
-    const confirmed = window.confirm(
-      `Delete wishlist folder "${wishlist.name}"? Problems inside will be removed from this folder.`
-    );
-    if (!confirmed) return;
+    if (confirmDeleteWishlistId !== wishlist.id) {
+      setConfirmDeleteWishlistId(wishlist.id);
+      return;
+    }
 
     try {
       setActionError(null);
       await deleteWishlistApi(wishlist.id);
+      setConfirmDeleteWishlistId(null);
       if (selectedWishlistId === wishlist.id) {
         onSelectWishlistId(null);
       }
@@ -571,7 +573,7 @@ export function WishlistsPanel({
                             </span>
                             {item.problem.difficulty && (
                               <span
-                                className={`px-1.5 py-0.2 rounded font-semibold ${getDifficultyBadgeClass(
+                                className={`px-1.5 py-0.5 leading-none rounded font-semibold ${getDifficultyBadgeClass(
                                   item.problem.difficulty
                                 )}`}
                               >
@@ -655,7 +657,7 @@ export function WishlistsPanel({
           <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
             <Bookmark size={12} className="text-amber-500" />
             <span>My Wishlists</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-muted text-[10px] font-bold text-foreground">
+            <span className="px-1.5 py-0.5 leading-none rounded-full bg-muted text-[10px] font-bold text-foreground">
               {wishlists.length}
             </span>
           </span>
@@ -763,12 +765,12 @@ export function WishlistsPanel({
                     <h5 className="text-xs font-semibold text-foreground truncate">
                       {w.name}
                     </h5>
-                    <span className="px-1.5 py-0.2 rounded-full bg-muted text-[10px] font-mono text-muted-foreground shrink-0">
+                    <span className="px-1.5 py-0.5 leading-none rounded-full bg-muted text-[10px] font-mono text-muted-foreground shrink-0">
                       {w.itemCount}
                     </span>
                     {w.visibility === 'ROOM' && (
                       <span
-                        className="px-1 py-0.2 rounded bg-sky-500/15 text-sky-500 dark:text-sky-400 text-[9px] font-medium inline-flex items-center gap-0.5 shrink-0"
+                        className="px-1 py-0.5 leading-none rounded bg-sky-500/15 text-sky-500 dark:text-sky-400 text-[9px] font-medium inline-flex items-center gap-0.5 shrink-0"
                         title="Shared with room collaborators"
                       >
                         <Users size={9} />
@@ -784,7 +786,7 @@ export function WishlistsPanel({
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
-                  {w.itemCount > 0 && (
+                  {w.itemCount > 0 && confirmDeleteWishlistId !== w.id && (
                     <button
                       type="button"
                       disabled={isEffectiveReadOnly}
@@ -795,16 +797,37 @@ export function WishlistsPanel({
                       {pulledFeedbackId === w.id ? 'Added!' : '+ Session'}
                     </button>
                   )}
-                  {w.isOwner && (
-                    <button
-                      type="button"
-                      onClick={(e) => handleDeleteWishlist(w, e)}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-muted-foreground hover:text-destructive transition-opacity cursor-pointer"
-                      title="Delete folder"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  )}
+                  {w.isOwner &&
+                    (confirmDeleteWishlistId === w.id ? (
+                      <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteWishlist(w, e)}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-destructive text-destructive-foreground hover:opacity-90 cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteWishlistId(null);
+                          }}
+                          className="px-1 py-0.5 rounded text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteWishlist(w, e)}
+                        className="opacity-0 group-hover:opacity-100 p-1 rounded text-muted-foreground hover:text-destructive transition-opacity cursor-pointer"
+                        title="Delete folder"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    ))}
                 </div>
               </div>
             ))}

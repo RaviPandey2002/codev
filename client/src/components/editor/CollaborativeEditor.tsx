@@ -1,3 +1,4 @@
+import { registerCodevFormatters } from '@/components/editor/codeFormatter';
 import { getPeerColor } from '@/lib/colors';
 import { useAuthStore } from '@/stores/auth.store';
 import { useThemeStore } from '@/stores/theme.store';
@@ -11,7 +12,7 @@ import * as Y from 'yjs';
 export interface CollaborativeEditorHandle {
   getCode: () => string;
   setCode: (newCode: string) => void;
-  formatCode: () => void;
+  formatCode: () => Promise<boolean>;
   getDoc: () => Y.Doc | null;
 }
 
@@ -126,6 +127,7 @@ export function CollaborativeEditor({
   };
 
   const handleBeforeMount = (monaco: any) => {
+    registerCodevFormatters(monaco);
     monaco.editor.defineTheme('codev-dark', {
       base: 'vs-dark',
       inherit: true,
@@ -251,8 +253,13 @@ export function CollaborativeEditor({
           currentModel.setValue(normalized);
         }
       },
-      formatCode: () => {
-        editorRef.current?.getAction('editor.action.formatDocument')?.run();
+      formatCode: async () => {
+        const currentEditor = editorRef.current;
+        if (!currentEditor) return false;
+        const action = currentEditor.getAction('editor.action.formatDocument');
+        if (!action) return false;
+        await action.run();
+        return true;
       },
       getDoc: () => ydocRef.current,
     };

@@ -558,7 +558,7 @@ export function IoColumn({
               <span>Test Result</span>
               {batchStats && (
                 <span
-                  className={`ml-1 text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                  className={`ml-1 text-[10px] px-1.5 py-0.5 leading-none rounded-full font-mono ${
                     batchStats.allPassed
                       ? 'bg-emerald-500/15 text-emerald-400'
                       : batchStats.failed || batchStats.compileError
@@ -573,7 +573,7 @@ export function IoColumn({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {handleTriggerRun && (
+            {maximizedColumn === 'io' && handleTriggerRun && (
               <button
                 type="button"
                 onClick={handleTriggerRun}
@@ -1030,7 +1030,7 @@ export function IoColumn({
               </button>
             )}
 
-            {handleTriggerRun && (
+            {maximizedColumn === 'io' && handleTriggerRun && (
               <button
                 type="button"
                 onClick={handleTriggerRun}
@@ -1047,7 +1047,7 @@ export function IoColumn({
               </button>
             )}
 
-            <div className={handleTriggerRun ? 'shrink-0' : 'ml-auto shrink-0'}>
+            <div className={maximizedColumn === 'io' && handleTriggerRun ? 'shrink-0' : 'ml-auto shrink-0'}>
               {panelControls}
             </div>
           </div>
@@ -1271,7 +1271,7 @@ export function IoColumn({
             {!isRunning && executionResult && (
               <div className="flex items-center gap-1.5 text-[11px] truncate ml-1">
                 <span
-                  className={`px-1.5 py-0.2 rounded font-semibold text-[10px] ${
+                  className={`px-1.5 py-0.5 leading-none rounded font-semibold text-[10px] ${
                     executionResult.status === 'SUCCESS'
                       ? 'bg-emerald-500/15 text-emerald-500'
                       : 'bg-destructive/15 text-destructive'

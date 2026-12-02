@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -83,6 +84,18 @@ export function RoomNavbar({
   isTimerRunning = false,
 }: RoomNavbarProps) {
   const isStrictViewer = userRole === 'VIEWER';
+
+  useEffect(() => {
+    if (!isLayoutMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsLayoutMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isLayoutMenuOpen, setIsLayoutMenuOpen]);
+
   const applyPreset = (
     order: ColumnId[],
     foldContext: boolean,
@@ -96,8 +109,8 @@ export function RoomNavbar({
   };
 
   return (
-    <header className="h-12 border-b border-border/60 bg-card/70 backdrop-blur-md px-2.5 sm:px-4 flex items-center justify-between z-30 shrink-0 gap-2">
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+    <header className="h-12 border-b border-border/60 bg-card/70 backdrop-blur-md px-2.5 sm:px-4 flex md:grid md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center justify-between md:justify-stretch z-30 shrink-0 gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden justify-self-start w-full">
         <Button
           asChild
           variant="ghost"
@@ -111,16 +124,19 @@ export function RoomNavbar({
 
         <div className="h-4 w-[1px] bg-border/60 shrink-0" />
 
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0 shrink">
           <div className="h-6 w-6 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
             <Code2 size={14} />
           </div>
-          <h1 className="text-xs font-bold text-foreground leading-none truncate max-w-[110px] sm:max-w-[200px]">
+          <h1
+            className="text-xs font-bold text-foreground leading-none truncate max-w-[100px] sm:max-w-[150px] xl:max-w-[190px]"
+            title={room.name}
+          >
             {room.name}
           </h1>
         </div>
 
-        <div className="hidden lg:flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted/50 border border-border/50 text-xs font-mono shrink-0">
+        <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted/50 border border-border/50 text-xs font-mono shrink-0">
           <span className="text-muted-foreground text-[11px]">{room.id}</span>
           <button
             type="button"
@@ -133,37 +149,37 @@ export function RoomNavbar({
         </div>
 
         {queue && queue.length > 0 && onSelectProblem && (
-          <div className="hidden md:flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-muted/40 border border-border/50 text-xs font-mono shrink-0">
+          <div className="hidden md:flex items-center gap-1 px-2 py-0.5 rounded-md bg-muted/40 border border-border/50 text-xs font-mono min-w-0 max-w-full">
             <button
               type="button"
               disabled={isStrictViewer || activeProblemIndex <= 0}
               onClick={() => onSelectProblem(activeProblemIndex - 1)}
-              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none cursor-pointer shrink-0"
               title={isStrictViewer ? 'Read-only viewer' : 'Previous problem in session'}
             >
               <ChevronLeft size={13} />
             </button>
-            <span className="text-[11px] font-semibold text-foreground whitespace-nowrap">
+            <span className="text-[11px] font-semibold text-foreground whitespace-nowrap tabular-nums shrink-0">
               {activeProblemIndex + 1}/{queue.length}
             </span>
             <button
               type="button"
               disabled={isStrictViewer || activeProblemIndex >= queue.length - 1}
               onClick={() => onSelectProblem(activeProblemIndex + 1)}
-              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+              className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground disabled:opacity-30 disabled:pointer-events-none cursor-pointer shrink-0"
               title={isStrictViewer ? 'Read-only viewer' : 'Next problem in session'}
             >
               <ChevronRight size={13} />
             </button>
-            <div className="h-3 w-[1px] bg-border/60 mx-0.5" />
+            <div className="h-3 w-[1px] bg-border/60 mx-0.5 shrink-0" />
             <span
-              className="text-foreground text-[11px] font-medium truncate max-w-[120px] lg:max-w-[180px]"
+              className="text-foreground text-[11px] font-sans font-medium truncate min-w-0 max-w-[110px] lg:max-w-[170px] xl:max-w-[220px]"
               title={queue[activeProblemIndex]?.title}
             >
               {queue[activeProblemIndex]?.title}
             </span>
             {queue[activeProblemIndex]?.difficulty && (
-              <span className="px-1 py-0.2 rounded text-[9px] bg-muted/70 text-muted-foreground">
+              <span className="px-1.5 py-0.5 rounded text-[9px] leading-none bg-muted/70 text-muted-foreground shrink-0">
                 {queue[activeProblemIndex]?.difficulty}
               </span>
             )}
@@ -196,7 +212,7 @@ export function RoomNavbar({
       </div>
 
       {/* Center: Primary Run Button + Optional Running Timer Pill */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 justify-self-center shrink-0">
         {(isTimerRunning || sessionSeconds > 0) && (
           <div
             className={`hidden sm:flex items-center gap-1 px-2 h-7 rounded-md border text-[11px] font-mono tabular-nums ${
@@ -242,7 +258,7 @@ export function RoomNavbar({
       </div>
 
       {/* Right: Layout Switcher + Share + Peer Pill + Theme */}
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 justify-self-end shrink-0">
         <div className="relative">
           <Button
             type="button"

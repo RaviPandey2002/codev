@@ -540,10 +540,10 @@ export function useRoomWorkspace({
     doc.getMap('workspaceMeta').set('wishlistSyncVersion', nextVer);
   }, []);
 
-  const handleResetToTemplate = useCallback(() => {
+  const handleResetToTemplate = useCallback((skipConfirm = false) => {
     if (isEffectiveReadOnly) return;
     const currentCode = editorHandleRef.current?.getCode() ?? '';
-    if (currentCode.trim().length > 0) {
+    if (!skipConfirm && currentCode.trim().length > 0) {
       const confirmed = window.confirm(
         'Reset editor code to template? Your current changes in this file will be replaced.'
       );
@@ -1196,9 +1196,9 @@ export function useRoomWorkspace({
     }
   }, []);
 
-  const handleFormatCode = useCallback(() => {
-    if (isEffectiveReadOnly) return;
-    editorHandleRef.current?.formatCode();
+  const handleFormatCode = useCallback(async () => {
+    if (isEffectiveReadOnly) return false;
+    return (await editorHandleRef.current?.formatCode()) ?? false;
   }, [isEffectiveReadOnly]);
 
   const handleRunCode = useCallback(async () => {
